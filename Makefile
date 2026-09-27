@@ -53,7 +53,7 @@ KOSMICKRISP_SRC   := tools/kosmickrisp/build.sh Packaging/KosmicKrisp/source-loc
 export APP_OUT WINE_RUNTIME STEAM_STUB D9VK ROMETAL
 
 .DEFAULT_GOAL := app
-.PHONY: all app app-no-wine dmg run test clean help validate_wine_runtime \
+.PHONY: all app app-no-wine qa-app dmg run test clean help validate_wine_runtime \
         validate_steam_stub update-mtld3d update-x87sidecar update-moltenvk restore runtime \
         release-runtime bundle steam-stub steam-stub-toolchain \
         validate_d9vk dxvk dxvk-toolchain d9vk d9vk-toolchain \
@@ -91,6 +91,17 @@ app: $(STEAM_STUB_EXE)
 app-no-wine: $(STEAM_STUB_EXE)
 	./build.sh --no-dmg --no-wine
 
+# A second, machine-local integration-test app. Requiring APP_OUT keeps a QA
+# build out of the repository and away from /Applications until it has been
+# inspected, signed and deliberately installed.
+qa-app: $(STEAM_STUB_EXE)
+	@test -n "$(APP_OUT)" || (echo "error: qa-app requires APP_OUT" >&2; exit 2)
+	APP_NAME="ROSilicon QA" \
+	BUNDLE_ID="com.rosilicon.launcher.qa" \
+	DATA_ROOT_NAME="ROSilicon QA" \
+	ISOLATE_WINE_HOME=1 \
+	./build.sh --no-dmg
+
 # The .app and the .dmg to hand to someone else, named after VERSION.
 dmg: $(STEAM_STUB_EXE)
 	./build.sh
@@ -119,11 +130,13 @@ help:
 	@echo "  make dxvk        build DXVK's d3d9.dll, one per Vulkan driver, into .d9vk"
 	@echo "  make kosmickrisp build the Vulkan loader and KosmicKrisp into .kosmickrisp"
 	@echo "  make rometal     build ROMetal (Renderer/, see Renderer/Makefile) into .rometal"
+	@echo "  make qa-app      build an isolated ROSilicon QA.app — requires APP_OUT"
 	@echo "  make runtime     build the Wine runtime from source into .wine-runtime"
 	@echo "  make clean       remove the build products"
 	@echo
 	@echo "Working on the app"
 	@echo "  make             build $(APP_NAME).app — the fast one"
+	@echo "  make qa-app      build an isolated ROSilicon QA.app — requires APP_OUT"
 	@echo "  make run         build the .app and open it"
 	@echo "  make app-no-wine build without the Wine runtime — UI work only"
 	@echo "  make dmg         build the .app and the .dmg, checking nothing first"
