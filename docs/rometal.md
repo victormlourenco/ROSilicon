@@ -7,8 +7,16 @@ each frame and handing it to Metal in one call. No Vulkan, no SPIR-V, and no
 shader compiler at run time. Its source is in [`Renderer/`](../Renderer).
 The ⌥ menu's **Direct3D 9 Backend** picker is how it gets tried.
 
-It is experimental. DXVK stays the default, and the picker hides itself in an
-app built without ROMetal (`make rometal`, then `make`).
+It is experimental. DXVK stays the default. `make all` and `make bundle` build
+and validate ROMetal, so a release always carries it. A plain `make` ships it
+when `make rometal` has been run, and the picker hides itself in an app built
+without it.
+
+A ROMetal run loads no Vulkan driver at all. Wine would otherwise still start
+MoltenVK for its own GPU enumeration behind the client's DirectDraw, which is
+where the `[mvk-info]` lines in a ROMetal log came from. The launcher removes
+every variable that names a driver and sets `VK_LOADER_DRIVERS_DISABLE=*`;
+Wine's DirectDraw and adapter queries work the same without one.
 
 ```sh
 RO_D3D9_BACKEND=rometal open ROSilicon.app
@@ -232,6 +240,7 @@ make rometal         # -> .rometal, a couple of seconds
 make rometal-test    # the pixel test, under .wine-runtime
 make rometal-bench   # ROMetal against DXVK on the Ragnarok-shaped load
 make                 # the app, with ROMetal in it
+make bundle          # validates .rometal with the rest, then the .app and .dmg
 ```
 
 It needs mingw-w64 (i686), Xcode's clang and its Metal toolchain

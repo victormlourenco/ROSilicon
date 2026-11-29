@@ -128,6 +128,9 @@ struct GameRunner: Sendable {
         // The chosen d3d9.dll instead of Wine's own D3D9.
         environment["WINEDLLOVERRIDES"] = backend.dllOverrides
         await reporter.log(Strings.logD3D9Backend(backend.label))
+        // No Vulkan driver at all under ROMetal, not even the one Wine would
+        // start for its own GPU enumeration.
+        backend.adjustVulkanEnvironment(&environment)
         if backend.usesVulkan {
             // Read by MoltenVK alone, and required there: the client crashes
             // without it. KosmicKrisp ignores it.

@@ -79,6 +79,22 @@ enum D3D9Backend: String, CaseIterable, Identifiable, Sendable {
     /// Vulkan driver means anything: ROMetal never loads one.
     var usesVulkan: Bool { self == .dxvk }
 
+    /// The Vulkan loader variables this backend wants changed, applied on
+    /// top of `Paths.wineEnvironment`, which names a driver for every run.
+    ///
+    /// ROMetal needs no Vulkan at all, but Wine still loads a driver for its
+    /// own reasons — enumerating the GPU behind the client's DirectDraw, for
+    /// one — and starting MoltenVK there buys nothing. So a ROMetal run tells
+    /// the loader to load no driver, rather than only unnaming one: with no
+    /// driver named, the loader would go looking in its default places and
+    /// could find a system-installed one. Wine's DirectDraw and adapter
+    /// queries work without one. DXVK's runs are left as they are.
+    func adjustVulkanEnvironment(_ environment: inout [String: String]) {
+        guard !usesVulkan else { return }
+        for key in ["VK_DRIVER_FILES"] + VulkanDriver.inheritedKeys { environment[key] = nil }
+        environment["VK_LOADER_DRIVERS_DISABLE"] = "*"
+    }
+
     /// What `WINEDLLOVERRIDES` has to say for this backend: `d3d9=n,b`, the
     /// native-first override that gets the linked DLL loaded in place of
     /// Wine's own D3D9, for both. ROMetal's bridge, `rometal.dll`, needs no

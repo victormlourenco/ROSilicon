@@ -60,6 +60,29 @@ struct D3D9BackendTests {
         #expect(!D3D9Backend.rometal.usesVulkan)
     }
 
+    /// ROMetal's runs load no Vulkan driver: every way of naming one is
+    /// removed and the loader is told to load none. DXVK's keep the driver
+    /// the environment named.
+    @Test func rometalRunsLoadNoVulkanDriver() {
+        let named = [
+            "VK_DRIVER_FILES": "/x/moltenvk_icd.json",
+            "VK_ICD_FILENAMES": "/x/old.json",
+            "VK_ADD_DRIVER_FILES": "/x/extra.json",
+            "PATH": "/usr/bin",
+        ]
+        var rometal = named
+        D3D9Backend.rometal.adjustVulkanEnvironment(&rometal)
+        #expect(rometal["VK_DRIVER_FILES"] == nil)
+        #expect(rometal["VK_ICD_FILENAMES"] == nil)
+        #expect(rometal["VK_ADD_DRIVER_FILES"] == nil)
+        #expect(rometal["VK_LOADER_DRIVERS_DISABLE"] == "*")
+        #expect(rometal["PATH"] == "/usr/bin")
+
+        var dxvk = named
+        D3D9Backend.dxvk.adjustVulkanEnvironment(&dxvk)
+        #expect(dxvk == named)
+    }
+
     /// Both backends need the native-first d3d9 override, or Wine loads its
     /// own D3D9 and the choice decided nothing.
     @Test func everyBackendOverridesD3D9() {
