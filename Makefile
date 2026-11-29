@@ -66,8 +66,8 @@ export APP_OUT WINE_RUNTIME STEAM_STUB D9VK
 # The runtime is the one that cannot simply be re-run: build-runtime.sh refuses
 # a WINE_RUNTIME that already exists, so it is a file target here and make
 # leaves it alone once there is one. That also means `all` will not replace an
-# r18 restored from a release with the r19 this checkout locks — `bundle` then
-# stops, since the tree does not match the lock. Move .wine-runtime aside and
+# older runtime restored from a release with the revision this checkout locks —
+# `bundle` then stops, since the tree does not match the lock. Move .wine-runtime aside and
 # `make runtime` for that.
 all:
 	$(MAKE) dxvk

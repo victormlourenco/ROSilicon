@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "runtimeRevision": 19,
+  "runtimeRevision": 20,
   "wine": {
     "version": "11.23",
     "repository": "https://github.com/WineAndAqua/wine.git",

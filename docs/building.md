@@ -24,9 +24,9 @@ KosmicKrisp, then the Wine runtime, then `bundle`. Each is cached or skipped
 when it is already built, so a second run is only the app. The runtime is the
 one exception: `build-runtime.sh` refuses a `.wine-runtime` that already
 exists, so `all` asks for the tree rather than for a build of one and leaves a
-restored tree alone. That means it will not replace an r18 fetched from a
-release with the r19 this checkout locks — `bundle` then stops, since the tree
-does not match the lock. Move `.wine-runtime` aside and run `make runtime` for
+restored tree alone. That means it will not replace an older runtime fetched
+from a release with the revision this checkout locks — `bundle` then stops,
+since the tree does not match the lock. Move `.wine-runtime` aside and run `make runtime` for
 that.
 
 Needs Xcode 26 or newer — the interface is built on Liquid Glass, which only
