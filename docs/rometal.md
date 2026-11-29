@@ -339,6 +339,7 @@ The first runs in the client found what the pixel test had not:
 
 Fullscreen, at the Mac's below-the-notch mode, and Cmd-Tab away and back
 work, with sharp 2× scaling on a Retina screen (see Fullscreen above).
+Several clients run side by side, each on its own ROMetal.
 
 How it runs there:
 
@@ -352,8 +353,8 @@ How it runs there:
 
 ## What is in the way
 
-- **Untested in the client:** several clients at once, and any Mac but an
-  M4 Max. Fullscreen and Cmd-Tab have been played on. On a smaller Apple GPU
+- **Untested in the client:** any Mac but an M4 Max. Fullscreen, Cmd-Tab
+  and several clients at once have been played on. On a smaller Apple GPU
   the per-character render-target cost above is the likely limit, and
   `ROMETAL_RT_VERSIONS=1` is the first thing to try there.
 - The constant blocks are re-sent whole when they change. The 880-byte
