@@ -18,6 +18,13 @@
 #import <Foundation/Foundation.h>
 #import <Metal/Metal.h>
 #import <QuartzCore/CAMetalLayer.h>
+
+/* What the present asks of Wine's Metal view, an NSView, and its window,
+   without linking AppKit: AppKit is in the process already, through winemac. */
+@protocol romtl_view_scale
+- (id)window;
+- (CGFloat)backingScaleFactor;
+@end
 #include <dispatch/dispatch.h>
 #include <dlfcn.h>
 #include <pthread.h>
@@ -111,6 +118,9 @@ typedef struct swapchain_slot {
     uint32_t hwnd;
     uint32_t width, height;
     int sync;
+    int nearest;          // -1 until the first present decides
+    double pixel_scale;   // screen pixels per point at that decision
+    double view_w, view_h; // the layer's size in points at that decision
 } swapchain_slot;
 
 static texture_slot *textures;
@@ -2135,6 +2145,7 @@ static NTSTATUS_T call_attach_window(void *args)
     s->metal_view = view;
     s->hwnd = p->hwnd;
     s->sync = -1;
+    s->nearest = -1;
     p->status = ROMTL_OK;
     INFO("attached swapchain %u to hwnd %#x", p->swapchain_id, p->hwnd);
     return 0;
@@ -2207,10 +2218,46 @@ static void cmd_present(const romtl_cmd_present *c)
     end_encoders();
     stats.frames++;
     if (bb && s && s->layer) {
-        if (s->width != bb->width || s->height != bb->height) {
-            s->layer.drawableSize = CGSizeMake(bb->width, bb->height);
-            s->width = bb->width;
-            s->height = bb->height;
+
+        // How the compositor scales the drawable onto the screen. A whole
+        // number of points per backbuffer pixel (fullscreen, and a window
+        // the client sized to its backbuffer) is a whole number of screen
+        // pixels too, so nearest keeps the client's pixels sharp where
+        // bilinear blurs them. A window dragged to an odd size keeps
+        // bilinear, where nearest would make the pixels uneven.
+        //
+        // Nearest is done here, not left to the layer's filter: once the
+        // window covers the screen in the game's mode, macOS may hand the
+        // drawable straight to the display, whose scaler smooths whatever the
+        // layer says. So at a whole-number scale the drawable is the screen's
+        // own pixel size and the present's nearest copy does the upscale,
+        // leaving nothing for the compositor or the display to scale.
+        CGSize view = s->layer.bounds.size;
+        id<romtl_view_scale> window = s->metal_view ? [(id<romtl_view_scale>)s->metal_view window] : nil;
+        double scale = window ? [window backingScaleFactor] : s->layer.contentsScale;
+        if (scale < 1) scale = 1;
+        if (view.width != s->view_w || view.height != s->view_h || scale != s->pixel_scale || s->nearest < 0 ||
+            (s->nearest == 0 && (s->width != bb->width || s->height != bb->height))) {
+            double sx = view.width / bb->width, sy = view.height / bb->height;
+            int nearest = sx >= 1 && sy >= 1 && fabs(sx - round(sx)) < 0.01 && fabs(sy - round(sy)) < 0.01;
+            uint32_t dw = bb->width, dh = bb->height;
+            if (nearest) {
+                dw = (uint32_t)(bb->width * round(sx) * scale + 0.5);
+                dh = (uint32_t)(bb->height * round(sy) * scale + 0.5);
+            }
+            if (nearest != s->nearest || dw != s->width || dh != s->height)
+                INFO("swapchain %u: %s scaling (%gx%g points at %gx for %ux%u; drawable %ux%u)", c->swapchain_id,
+                     nearest ? "nearest" : "bilinear", view.width, view.height, scale, bb->width, bb->height, dw, dh);
+            s->layer.magnificationFilter = nearest ? kCAFilterNearest : kCAFilterLinear;
+            if (dw != s->width || dh != s->height) {
+                s->layer.drawableSize = CGSizeMake(dw, dh);
+                s->width = dw;
+                s->height = dh;
+            }
+            s->nearest = nearest;
+            s->pixel_scale = scale;
+            s->view_w = view.width;
+            s->view_h = view.height;
         }
         int sync = c->sync_interval != 0;
         if (sync != s->sync) {

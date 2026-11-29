@@ -123,9 +123,39 @@ unix-call tables. The protocol header asserts its layout on both compilers.
 The window comes from the runtime's Mac driver: `macdrv_functions`, the table
 WineAndAqua's Wine exports for DXMT, hands out a `CAMetalLayer` for an
 `HWND`. Present draws the backbuffer into the layer's drawable, so a
-backbuffer that is not the window's size is scaled, not cropped. Fullscreen
-works the way DXVK does it: a display-mode change and a borderless window
-over the monitor.
+backbuffer that is not the window's size is scaled, not cropped. At a
+whole-number scale (fullscreen, and a window the client sized to its
+backbuffer) the drawable is the screen's own pixel size and Present's
+nearest copy does the upscale, so the client's pixels stay sharp. It is not
+left to the layer's filter: once the window covers the screen, macOS may
+hand the drawable straight to the display, whose scaler smooths it. A
+window dragged to an odd size is scaled bilinearly.
+
+### Fullscreen
+
+Fullscreen starts the way DXVK's does: the display switches to the
+backbuffer's mode and the window becomes a borderless one at the monitor's
+corner, sized to the backbuffer. Three things about Wine's Mac driver and
+Ragexe make the rest of it different:
+
+- **The mode switch lands late.** Wine switches the display only once the
+  app is active, and macOS keeps a window that does not cover the screen
+  below the menu bar. So until the switch lands the window is pushed down
+  (to y=33 on a notched MacBook), cropping the bottom. `Present` checks the
+  window a few times a second and puts it back whenever it is not the
+  backbuffer at the monitor's corner, and again shortly after it comes to
+  the front. Wine hands a frame to Cocoa only when the Windows rect
+  changes, so putting it back moves the window a pixel down and back.
+- **Ragexe replaces the window procedure.** DXVK's hook for activation does
+  not see every message, so `Present` keeps the watch above rather than
+  relying on it.
+- **Ragexe minimizes itself on Cmd-Tab, and exits if ROMetal does it too.**
+  On deactivation ROMetal does nothing (Wine gives the desktop its mode
+  back itself). On activation it restores the minimized window, since macOS
+  only un-minimizes on a Dock click, unless focus has gone elsewhere again
+  by the time the restore runs.
+
+`ROMETAL_LOG=2` logs each refit, activation, restore and scaling decision.
 
 ### The encoding thread
 
@@ -307,6 +337,9 @@ The first runs in the client found what the pixel test had not:
   auras that blend against it come out wrong. An invalid blend factor (the
   client sets 0) is ZERO.
 
+Fullscreen, at the Mac's below-the-notch mode, and Cmd-Tab away and back
+work, with sharp 2× scaling on a Retina screen (see Fullscreen above).
+
 How it runs there:
 
 - Crowded scenes hold 117–118 fps with the encoding thread, where they ran at
@@ -319,8 +352,8 @@ How it runs there:
 
 ## What is in the way
 
-- **Untested in the client:** fullscreen, resizing the window, alt-tab,
-  several clients at once, and any Mac but an M4 Max. On a smaller Apple GPU
+- **Untested in the client:** resizing the window, several clients at once,
+  and any Mac but an M4 Max. Fullscreen and Cmd-Tab have been played on. On a smaller Apple GPU
   the per-character render-target cost above is the likely limit, and
   `ROMETAL_RT_VERSIONS=1` is the first thing to try there.
 - The constant blocks are re-sent whole when they change. The 880-byte

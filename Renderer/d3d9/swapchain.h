@@ -35,9 +35,17 @@ public:
     void SetGammaRamp(const D3DGAMMARAMP *ramp) { m_gamma = *ramp; }
     const D3DGAMMARAMP &GammaRamp() const { return m_gamma; }
 
+    // Called by the window hook a fullscreen swapchain installs.
+    void OnActivate(bool active);
+    // Fits the window to the backbuffer again, without touching the mode.
+    void RefitWindow();
+
 private:
     void EnterFullscreen();
     void LeaveFullscreen();
+    void SetDisplayMode();
+    void FitWindow(HWND insertAfter, UINT flags);
+    void CheckFullscreenWindow();
 
     Device *m_device;
     bool m_implicit;
@@ -51,6 +59,12 @@ private:
     Surface *m_backbuffer = nullptr; // privately referenced
     D3DGAMMARAMP m_gamma;
     UINT m_presentCount = 0;
+    // Present's watch over a fullscreen window: whether it was in front at
+    // the last look, when to look next, and when to refit it unconditionally.
+    bool m_wasForeground = false;
+    DWORD m_nextWindowCheck = 0;
+    DWORD m_refitAt = 0;
+    bool m_hookReportedLost = false;
 };
 
 } // namespace rometal

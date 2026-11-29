@@ -113,10 +113,162 @@ HRESULT SwapChain::Init(D3DPRESENT_PARAMETERS *pp, HWND focus)
     return D3D_OK;
 }
 
-void SwapChain::EnterFullscreen()
+// The window hook a fullscreen swapchain installs, as DXVK's d3d9 and Wine's
+// own do. Without it, activating the window lets Wine's Mac driver lay the
+// window out over the whole screen again (the notch included, when the mode
+// is the one below it) and the backbuffer is stretched over it. With it:
+//   - activation switches the display back to the swapchain's mode and fits
+//     the window to the backbuffer at the monitor's corner;
+//   - deactivation is left to Wine, which restores the desktop's mode itself
+//     (minimizing, as DXVK does, makes Ragexe exit);
+//   - the window has no frame, whatever its style says.
+// The table is small and looked up under a lock: the hook runs on the
+// window's thread, which need not be the one that resets the device.
+namespace {
+
+struct WindowHook {
+    HWND window;
+    WNDPROC proc;
+    bool unicode;
+    bool filter;              // set while the hook itself moves the window
+    bool activated, deactivated;
+    SwapChain *swapchain;
+};
+
+WindowHook g_hooks[8];
+UINT g_refitMessage; // registered on the first hook
+const UINT_PTR kRefitTimer = 0x524f4d54; // 'ROMT'; WM_TIMER ids are the window's own
+SRWLOCK g_hooksLock = SRWLOCK_INIT;
+
+WindowHook *FindHook(HWND window)
 {
-    // As DXVK does: switch the display to the requested mode, then make the
-    // window a borderless one covering the monitor.
+    for (WindowHook &h : g_hooks)
+        if (h.window == window) return &h;
+    return nullptr;
+}
+
+LRESULT CallOriginal(const WindowHook &h, HWND w, UINT m, WPARAM wp, LPARAM lp)
+{
+    if (!h.proc || h.filter)
+        return h.unicode ? DefWindowProcW(w, m, wp, lp) : DefWindowProcA(w, m, wp, lp);
+    return h.unicode ? CallWindowProcW(h.proc, w, m, wp, lp) : CallWindowProcA(h.proc, w, m, wp, lp);
+}
+
+void Unhook(HWND window);
+
+LRESULT CALLBACK HookProc(HWND window, UINT message, WPARAM wparam, LPARAM lparam)
+{
+    if (message == WM_NCCALCSIZE && wparam == TRUE) return 0;
+
+    AcquireSRWLockShared(&g_hooksLock);
+    WindowHook *found = FindHook(window);
+    WindowHook h = found ? *found : WindowHook{};
+    ReleaseSRWLockShared(&g_hooksLock);
+    if (!h.window) {
+        bool unicode = IsWindowUnicode(window);
+        return unicode ? DefWindowProcW(window, message, wparam, lparam)
+                       : DefWindowProcA(window, message, wparam, lparam);
+    }
+    if (h.filter) return CallOriginal(h, window, message, wparam, lparam);
+
+    if (message == WM_DESTROY) {
+        Unhook(window);
+    } else if (message == WM_ACTIVATEAPP) {
+        bool active = wparam != 0;
+        // Only on a change: Wine sends a few of each.
+        if (active ? !h.activated : !h.deactivated) {
+            AcquireSRWLockExclusive(&g_hooksLock);
+            if (WindowHook *e = FindHook(window)) { e->filter = true; e->activated = active; e->deactivated = !active; }
+            ReleaseSRWLockExclusive(&g_hooksLock);
+            h.swapchain->OnActivate(active);
+            AcquireSRWLockExclusive(&g_hooksLock);
+            if (WindowHook *e = FindHook(window)) e->filter = false;
+            ReleaseSRWLockExclusive(&g_hooksLock);
+            // The mode switch may land after this, with or without a
+            // WM_DISPLAYCHANGE reaching this window: fit once more shortly.
+            if (active) SetTimer(window, kRefitTimer, 300, nullptr);
+            // Ragexe minimizes its fullscreen window when it loses focus, as
+            // Windows games do. macOS brings a minimized window back on a Dock
+            // click but not on Cmd-Tab, so coming back to the app restores it
+            // here. Posted, so the client sees this activation first, and not
+            // filtered, so it sees the restore too and resumes drawing.
+            if (active) PostMessageW(window, g_refitMessage, 1, 0);
+        }
+    } else if (message == WM_DISPLAYCHANGE) {
+        // The mode switch that activation asked for has landed. Fit again,
+        // once Wine is done with the change: the fit made at activation was
+        // made against the old screen, which the window did not cover, so
+        // macOS pushed it below the menu bar.
+        RLOG_INFO("display changed to %ux%u", (unsigned)LOWORD(lparam), (unsigned)HIWORD(lparam));
+        PostMessageW(window, g_refitMessage, 0, 0);
+    } else if (message == WM_TIMER && wparam == kRefitTimer) {
+        KillTimer(window, kRefitTimer);
+        PostMessageW(window, g_refitMessage, 0, 0);
+        return 0;
+    } else if (g_refitMessage && message == g_refitMessage) {
+        if (wparam == 1) {
+            // Posted at activation; if the app has lost focus again since,
+            // restoring would pull the game back in front of where the user
+            // went.
+            if (!h.activated || !IsIconic(window)) return 0;
+            RLOG_INFO("restoring the minimized fullscreen window");
+            ShowWindow(window, SW_RESTORE);
+        }
+        AcquireSRWLockExclusive(&g_hooksLock);
+        if (WindowHook *e = FindHook(window)) e->filter = true;
+        ReleaseSRWLockExclusive(&g_hooksLock);
+        if (h.activated && !IsIconic(window)) h.swapchain->RefitWindow();
+        AcquireSRWLockExclusive(&g_hooksLock);
+        if (WindowHook *e = FindHook(window)) e->filter = false;
+        ReleaseSRWLockExclusive(&g_hooksLock);
+        return 0;
+    } else if (message == WM_SIZE && wparam != SIZE_MINIMIZED && !IsIconic(window)) {
+        // A size the hook did not ask for, on the way back from minimized:
+        // let the activation that follows fit the window again.
+        PostMessageW(window, WM_ACTIVATEAPP, 1, GetCurrentThreadId());
+    }
+    return CallOriginal(h, window, message, wparam, lparam);
+}
+
+void Hook(HWND window, SwapChain *swapchain)
+{
+    if (!g_refitMessage) g_refitMessage = RegisterWindowMessageW(L"ROMetalRefitFullscreenWindow");
+    AcquireSRWLockExclusive(&g_hooksLock);
+    WindowHook *h = FindHook(window);
+    if (!h) h = FindHook(nullptr);
+    if (h && h->window != window) {
+        h->window = window;
+        h->unicode = IsWindowUnicode(window);
+        h->filter = false;
+        h->activated = false;
+        h->deactivated = false;
+        h->proc = (WNDPROC)(h->unicode ? SetWindowLongPtrW(window, GWLP_WNDPROC, (LONG_PTR)HookProc)
+                                       : SetWindowLongPtrA(window, GWLP_WNDPROC, (LONG_PTR)HookProc));
+    }
+    if (h) h->swapchain = swapchain;
+    ReleaseSRWLockExclusive(&g_hooksLock);
+    if (!h) RLOG_WARN("too many fullscreen windows to hook %p", window);
+}
+
+void Unhook(HWND window)
+{
+    AcquireSRWLockExclusive(&g_hooksLock);
+    if (WindowHook *h = FindHook(window)) {
+        // Put the client's procedure back only if nobody hooked over ours.
+        LONG_PTR cur = h->unicode ? GetWindowLongPtrW(window, GWLP_WNDPROC) : GetWindowLongPtrA(window, GWLP_WNDPROC);
+        if (cur == (LONG_PTR)HookProc) {
+            if (h->unicode) SetWindowLongPtrW(window, GWLP_WNDPROC, (LONG_PTR)h->proc);
+            else SetWindowLongPtrA(window, GWLP_WNDPROC, (LONG_PTR)h->proc);
+        }
+        *h = WindowHook{};
+    }
+    ReleaseSRWLockExclusive(&g_hooksLock);
+}
+
+} // namespace
+
+void SwapChain::SetDisplayMode()
+{
     DEVMODEW dm;
     memset(&dm, 0, sizeof(dm));
     dm.dmSize = sizeof(dm);
@@ -130,28 +282,88 @@ void SwapChain::EnterFullscreen()
     }
     if (ChangeDisplaySettingsExW(nullptr, &dm, nullptr, CDS_FULLSCREEN, nullptr) != DISP_CHANGE_SUCCESSFUL)
         RLOG_WARN("could not switch the display to %ux%u", m_pp.BackBufferWidth, m_pp.BackBufferHeight);
+}
+
+// The window covers the backbuffer exactly, from the monitor's corner. Not the
+// monitor's size: Wine's Mac driver may switch modes only once the app is
+// active, so the monitor can still report the desktop's size here.
+void SwapChain::FitWindow(HWND insertAfter, UINT flags)
+{
+    HMONITOR mon = MonitorFromWindow(m_window, MONITOR_DEFAULTTOPRIMARY);
+    MONITORINFO mi;
+    memset(&mi, 0, sizeof(mi));
+    mi.cbSize = sizeof(mi);
+    GetMonitorInfoW(mon, &mi);
+    SetWindowPos(m_window, insertAfter, mi.rcMonitor.left, mi.rcMonitor.top,
+                 m_pp.BackBufferWidth, m_pp.BackBufferHeight, flags | SWP_NOACTIVATE);
+}
+
+void SwapChain::EnterFullscreen()
+{
+    // As DXVK does: switch the display to the requested mode, then make the
+    // window a borderless one covering it, and hook it to keep it that way.
+    SetDisplayMode();
     if (!m_fullscreen) {
         m_savedStyle = GetWindowLongW(m_window, GWL_STYLE);
         m_savedExStyle = GetWindowLongW(m_window, GWL_EXSTYLE);
         GetWindowRect(m_window, &m_savedRect);
     }
     m_fullscreen = true;
+    SetWindowLongW(m_window, GWL_STYLE, (m_savedStyle & ~(WS_CAPTION | WS_THICKFRAME)) | WS_POPUP | WS_VISIBLE);
+    SetWindowLongW(m_window, GWL_EXSTYLE, m_savedExStyle & ~(WS_EX_DLGMODALFRAME | WS_EX_WINDOWEDGE | WS_EX_CLIENTEDGE | WS_EX_STATICEDGE));
+    FitWindow(HWND_TOP, SWP_FRAMECHANGED | SWP_SHOWWINDOW);
+    D3DDEVICE_CREATION_PARAMETERS cp;
+    m_device->GetCreationParameters(&cp);
+    if (!(cp.BehaviorFlags & D3DCREATE_NOWINDOWCHANGES)) Hook(m_window, this);
+}
+
+void SwapChain::OnActivate(bool active)
+{
+    if (!m_fullscreen) return;
+    RLOG_INFO("fullscreen window %s", active ? "activated" : "deactivated");
+    if (active) {
+        SetDisplayMode();
+        // Framechanged even when the rect is the same: Wine then hands the
+        // frame to Cocoa again, which is what undoes macOS's adjustment.
+        FitWindow(nullptr, SWP_NOZORDER | SWP_FRAMECHANGED);
+    }
+    // Nothing on deactivation. DXVK minimizes the window and restores the
+    // desktop's mode there, but Ragexe exits when its window is minimized
+    // under it, and Wine's Mac driver already hands the desktop its mode back
+    // when the app loses focus, and the game's again when it regains it.
+}
+
+// Wine hands a window's frame to Cocoa only when its Windows rect changes,
+// and macOS may have pushed the Cocoa window below the menu bar while the
+// Windows rect stayed put. So the refit moves the window a pixel and back:
+// the second move is a real one, and by now the screen is the game's mode,
+// which the window covers, so macOS leaves it where it is.
+void SwapChain::RefitWindow()
+{
+    if (!m_fullscreen) return;
     HMONITOR mon = MonitorFromWindow(m_window, MONITOR_DEFAULTTOPRIMARY);
     MONITORINFO mi;
     memset(&mi, 0, sizeof(mi));
     mi.cbSize = sizeof(mi);
     GetMonitorInfoW(mon, &mi);
-    SetWindowLongW(m_window, GWL_STYLE, (m_savedStyle & ~(WS_CAPTION | WS_THICKFRAME)) | WS_POPUP | WS_VISIBLE);
-    SetWindowLongW(m_window, GWL_EXSTYLE, m_savedExStyle & ~(WS_EX_DLGMODALFRAME | WS_EX_WINDOWEDGE | WS_EX_CLIENTEDGE | WS_EX_STATICEDGE));
-    SetWindowPos(m_window, HWND_TOP, mi.rcMonitor.left, mi.rcMonitor.top,
-                 mi.rcMonitor.right - mi.rcMonitor.left, mi.rcMonitor.bottom - mi.rcMonitor.top,
-                 SWP_FRAMECHANGED | SWP_SHOWWINDOW | SWP_NOACTIVATE);
+    RECT before;
+    GetWindowRect(m_window, &before);
+    SetWindowPos(m_window, nullptr, mi.rcMonitor.left, mi.rcMonitor.top + 1, m_pp.BackBufferWidth,
+                 m_pp.BackBufferHeight, SWP_NOZORDER | SWP_NOACTIVATE);
+    FitWindow(nullptr, SWP_NOZORDER | SWP_FRAMECHANGED);
+    RECT after;
+    GetWindowRect(m_window, &after);
+    RLOG_INFO("refit fullscreen window: monitor %ld,%ld %ldx%ld; window was %ld,%ld %ldx%ld, now %ld,%ld %ldx%ld",
+              mi.rcMonitor.left, mi.rcMonitor.top, mi.rcMonitor.right - mi.rcMonitor.left,
+              mi.rcMonitor.bottom - mi.rcMonitor.top, before.left, before.top, before.right - before.left,
+              before.bottom - before.top, after.left, after.top, after.right - after.left, after.bottom - after.top);
 }
 
 void SwapChain::LeaveFullscreen()
 {
     if (!m_fullscreen) return;
     m_fullscreen = false;
+    if (m_window) { KillTimer(m_window, kRefitTimer); Unhook(m_window); }
     ChangeDisplaySettingsExW(nullptr, nullptr, nullptr, 0, nullptr);
     if (IsWindow(m_window)) {
         SetWindowLongW(m_window, GWL_STYLE, m_savedStyle);
@@ -196,6 +408,7 @@ ULONG STDMETHODCALLTYPE SwapChain::Release()
 HRESULT STDMETHODCALLTYPE SwapChain::Present(const RECT *src, const RECT *dst, HWND wnd, const RGNDATA *dirty, DWORD flags)
 {
     (void)src; (void)dst; (void)dirty; (void)flags;
+    {
     Device::ScopedLock lock(m_device);
     if (wnd && wnd != m_window) RLOG_WARN_ONCE("Present to a window other than the swapchain's is not supported");
     romtl_cmd_present *c = m_device->Stream().Cmd<romtl_cmd_present>(ROMTL_OP_PRESENT);
@@ -205,7 +418,61 @@ HRESULT STDMETHODCALLTYPE SwapChain::Present(const RECT *src, const RECT *dst, H
     m_device->Stream().Submit(0); // PRESENT commits the command buffer itself
     if (m_backbuffer) m_backbuffer->InvalidateSystemCopy();
     ++m_presentCount;
+    }
+    // Outside the device lock: moving the window runs the client's window
+    // procedure, which may call back into the device.
+    CheckFullscreenWindow();
     return D3D_OK;
+}
+
+// The window hook alone does not hold with this client: Ragexe sets its own
+// window procedure after creating the device, so WM_ACTIVATEAPP never reaches
+// ours. Present runs every frame whatever the client does with its window, so
+// it keeps watch too, a few times a second:
+//   - when the window has just come to the front (a click, Cmd-Tab back), it
+//     is refitted shortly after, once Wine's mode switch has landed;
+//   - whenever its Windows rect is not the backbuffer's at the monitor's
+//     corner, it is refitted at once.
+void SwapChain::CheckFullscreenWindow()
+{
+    if (!m_fullscreen || !IsWindow(m_window)) return;
+    DWORD now = GetTickCount();
+    if (m_refitAt && (LONG)(now - m_refitAt) >= 0) {
+        m_refitAt = 0;
+        RLOG_INFO("fullscreen window came to the front; refitting it");
+        RefitWindow();
+        return;
+    }
+    if ((LONG)(now - m_nextWindowCheck) < 0) return;
+    m_nextWindowCheck = now + 200;
+
+    if (!m_hookReportedLost) {
+        LONG_PTR proc = IsWindowUnicode(m_window) ? GetWindowLongPtrW(m_window, GWLP_WNDPROC)
+                                                  : GetWindowLongPtrA(m_window, GWLP_WNDPROC);
+        if (proc != (LONG_PTR)HookProc) {
+            RLOG_INFO("the client replaced ROMetal's window procedure; watching the window from Present");
+            m_hookReportedLost = true;
+        }
+    }
+
+    bool foreground = GetForegroundWindow() == m_window && !IsIconic(m_window);
+    if (foreground && !m_wasForeground) m_refitAt = now + 300;
+    m_wasForeground = foreground;
+    if (!foreground) return;
+
+    HMONITOR mon = MonitorFromWindow(m_window, MONITOR_DEFAULTTOPRIMARY);
+    MONITORINFO mi;
+    memset(&mi, 0, sizeof(mi));
+    mi.cbSize = sizeof(mi);
+    GetMonitorInfoW(mon, &mi);
+    RECT r;
+    GetWindowRect(m_window, &r);
+    if (r.left != mi.rcMonitor.left || r.top != mi.rcMonitor.top ||
+        r.right - r.left != (LONG)m_pp.BackBufferWidth || r.bottom - r.top != (LONG)m_pp.BackBufferHeight) {
+        RLOG_INFO("fullscreen window moved to %ld,%ld %ldx%ld; refitting it", r.left, r.top, r.right - r.left,
+                  r.bottom - r.top);
+        RefitWindow();
+    }
 }
 
 HRESULT STDMETHODCALLTYPE SwapChain::GetLastPresentCount(UINT *count)
