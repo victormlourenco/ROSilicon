@@ -18,7 +18,7 @@ tools/publish-wiki.sh    copies wiki/ to the GitHub wiki
 wiki/                    the wiki's pages, as files; see wiki/README.md
 .wine-runtime/           the Wine tree the app ships (gitignored, `make restore`)
 .steam-stub/             the built Steam stub (gitignored, `make steam-stub`)
-.d9vk/                   the built d3d9.dll, and kosmickrisp/d3d9.dll (gitignored, `make d9vk`)
+.d9vk/                   the built d3d9.dll, and kosmickrisp/d3d9.dll (gitignored, `make dxvk`)
 .kosmickrisp/            the built loader and driver (gitignored, `make kosmickrisp`)
 Resources/
   d9vk/d3d9.dll          Direct3D 9 to Vulkan, the fallback when .d9vk is empty
