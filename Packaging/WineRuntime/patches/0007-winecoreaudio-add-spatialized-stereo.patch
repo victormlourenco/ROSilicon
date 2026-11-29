@@ -1,8 +1,8 @@
 diff --git a/dlls/winecoreaudio.drv/coreaudio.c b/dlls/winecoreaudio.drv/coreaudio.c
-index 0ec10fe..39e5774 100644
+index 163faff..19612d5 100644
 --- a/dlls/winecoreaudio.drv/coreaudio.c
 +++ b/dlls/winecoreaudio.drv/coreaudio.c
-@@ -76,13 +76,36 @@
+@@ -76,14 +76,37 @@
  
  WINE_DEFAULT_DEBUG_CHANNEL(coreaudio);
  
@@ -16,6 +16,7 @@ index 0ec10fe..39e5774 100644
  {
      os_unfair_lock lock;
      AudioComponentInstance unit;
+     AudioComponentInstance mixer_unit;
 +    AudioComponentInstance spatial_unit;
 +    AudioStreamBasicDescription spatial_output_desc;
 +    enum spatial_audio_mode spatial_mode;
@@ -39,8 +40,8 @@ index 0ec10fe..39e5774 100644
  
      EDataFlow flow;
      DWORD flags;
-@@ -365,6 +388,97 @@ static void silence_buffer(struct coreaudio_stream *stream, BYTE *buffer, UINT32
-         memset(buffer, 0, frames * stream->fmt->nBlockAlign);
+@@ -437,6 +460,97 @@ static void convert_to_canonical(const struct coreaudio_stream *stream, const BY
+     }
  }
  
 +enum night_sample_kind
@@ -137,17 +138,17 @@ index 0ec10fe..39e5774 100644
  /* CA is pulling data from us */
  static OSStatus ca_render_cb(void *user, AudioUnitRenderActionFlags *flags,
          const AudioTimeStamp *ts, UInt32 bus, UInt32 nframes,
-@@ -397,6 +511,9 @@ static OSStatus ca_render_cb(void *user, AudioUnitRenderActionFlags *flags,
+@@ -478,6 +592,9 @@ static OSStatus ca_render_cb(void *user, AudioUnitRenderActionFlags *flags,
      if(nframes > to_copy_frames)
-         silence_buffer(stream, ((BYTE *)data->mBuffers[0].mData) + to_copy_bytes, nframes - to_copy_frames);
+         ca_silence_buffer(data, stream, to_copy_frames, nframes - to_copy_frames);
  
-+    if (stream->normalize_audio)
++    if (stream->normalize_audio && !stream->mixer_unit)
 +        process_normalize_audio(stream, data->mBuffers[0].mData, nframes);
 +
      os_unfair_lock_unlock(&stream->lock);
  
      return noErr;
-@@ -531,6 +648,33 @@ static AudioComponentInstance get_audiounit(EDataFlow dataflow, AudioDeviceID ad
+@@ -612,6 +729,33 @@ static AudioComponentInstance get_audiounit(EDataFlow dataflow, AudioDeviceID ad
      return unit;
  }
  
@@ -181,7 +182,7 @@ index 0ec10fe..39e5774 100644
  static void dump_adesc(const char *aux, AudioStreamBasicDescription *desc)
  {
      TRACE("%s: mSampleRate: %f\n", aux, desc->mSampleRate);
-@@ -667,6 +811,260 @@ static HRESULT ca_setup_audiounit(EDataFlow dataflow, AudioComponentInstance uni
+@@ -1149,6 +1293,260 @@ mixer_failed:
      return S_OK;
  }
  
@@ -439,10 +440,10 @@ index 0ec10fe..39e5774 100644
 +    return FALSE;
 +}
 +
- static AudioDeviceID dev_id_from_device(const char *device)
- {
-     AudioDeviceID id;
-@@ -786,6 +1184,99 @@ static HRESULT get_device_sample_rate(AudioDeviceID dev_id, EDataFlow flow,
+ static HRESULT get_device_period_frame_range(AudioDeviceID dev_id, EDataFlow flow,
+                                              unsigned int *min_period_frames,
+                                              unsigned int *max_period_frames)
+@@ -1239,6 +1637,99 @@ static HRESULT get_device_sample_rate(AudioDeviceID dev_id, EDataFlow flow,
      return S_OK;
  }
  
@@ -542,7 +543,7 @@ index 0ec10fe..39e5774 100644
  static NTSTATUS unix_create_stream(void *args)
  {
      struct create_stream_params *params = args;
-@@ -815,10 +1306,16 @@ static NTSTATUS unix_create_stream(void *args)
+@@ -1268,10 +1759,16 @@ static NTSTATUS unix_create_stream(void *args)
          goto end;
      }
  
@@ -560,30 +561,34 @@ index 0ec10fe..39e5774 100644
  
      if (FAILED(params->result = get_device_period_frame_range(stream->dev_id, stream->flow,
                                                                &min_period_frames,
-@@ -848,7 +1345,7 @@ static NTSTATUS unix_create_stream(void *args)
-         sc = AudioUnitSetProperty(stream->unit, kAudioOutputUnitProperty_SetInputCallback,
+@@ -1304,7 +1801,10 @@ static NTSTATUS unix_create_stream(void *args)
                                    kAudioUnitScope_Output, 1, &input, sizeof(input));
      }else{
+         AudioComponentInstance input_unit = stream->mixer_unit ? stream->mixer_unit : stream->unit;
 -        input.inputProc = ca_render_cb;
-+        input.inputProc = ca_setup_spatial_audiounit(stream) ? ca_spatial_render_cb : ca_render_cb;
-         sc = AudioUnitSetProperty(stream->unit, kAudioUnitProperty_SetRenderCallback,
++        /* The spatializer takes stereo only and the mixer more than two
++         * channels, so a stream has one or the other, never both. */
++        input.inputProc = !stream->mixer_unit && ca_setup_spatial_audiounit(stream)
++                          ? ca_spatial_render_cb : ca_render_cb;
+         sc = AudioUnitSetProperty(input_unit, kAudioUnitProperty_SetRenderCallback,
                                    kAudioUnitScope_Input, 0, &input, sizeof(input));
      }
-@@ -891,7 +1388,10 @@ static NTSTATUS unix_create_stream(void *args)
+@@ -1347,8 +1847,11 @@ static NTSTATUS unix_create_stream(void *args)
  end:
      if(FAILED(params->result)){
          if(stream->converter) AudioConverterDispose(stream->converter);
 +        if(stream->spatial_unit) AudioComponentInstanceDispose(stream->spatial_unit);
          if(stream->unit) AudioComponentInstanceDispose(stream->unit);
+         if(stream->mixer_unit) AudioComponentInstanceDispose(stream->mixer_unit);
 +        free(stream->spatial_control_path);
 +        free(stream->normalize_control_path);
          free(stream->fmt);
          free(stream);
      } else {
-@@ -919,6 +1419,10 @@ static NTSTATUS unix_release_stream( void *args )
-         AudioComponentInstanceDispose(stream->unit);
+@@ -1377,6 +1880,10 @@ static NTSTATUS unix_release_stream( void *args )
      }
  
+     if(stream->mixer_unit) AudioComponentInstanceDispose(stream->mixer_unit);
 +    if(stream->spatial_unit) AudioComponentInstanceDispose(stream->spatial_unit);
 +    free(stream->spatial_control_path);
 +    free(stream->normalize_control_path);
@@ -591,7 +596,7 @@ index 0ec10fe..39e5774 100644
      if(stream->converter) AudioConverterDispose(stream->converter);
      free(stream->resamp_buffer);
      free(stream->wrap_buffer);
-@@ -1453,6 +1957,161 @@ static NTSTATUS unix_get_current_padding(void *args)
+@@ -1703,6 +2210,167 @@ static NTSTATUS unix_get_current_padding(void *args)
      return STATUS_SUCCESS;
  }
  
@@ -599,7 +604,7 @@ index 0ec10fe..39e5774 100644
 +{
 +    AudioStreamBasicDescription new_desc, old_desc;
 +    AudioConverterRef new_converter = NULL, old_converter;
-+    AudioComponentInstance new_unit, old_unit;
++    AudioComponentInstance new_unit, old_unit, new_mixer = NULL, old_mixer;
 +    AURenderCallbackStruct input;
 +    AudioDeviceID new_id, old_id;
 +    BYTE *new_buffer = NULL, *old_buffer;
@@ -645,7 +650,8 @@ index 0ec10fe..39e5774 100644
 +    }
 +
 +    if (!(new_unit = get_audiounit(stream->flow, new_id))) return;
-+    hr = ca_setup_audiounit(stream->flow, new_unit, stream->fmt, &new_desc, &new_converter);
++    hr = ca_setup_audiounit(new_id, stream->flow, stream->share, new_unit, stream->fmt,
++                            &new_desc, &new_mixer, &new_converter);
 +    if (FAILED(hr)) goto failed;
 +
 +    input.inputProcRefCon = stream;
@@ -674,7 +680,7 @@ index 0ec10fe..39e5774 100644
 +            input.inputProc = ca_spatial_render_cb;
 +        }
 +        else input.inputProc = ca_render_cb;
-+        sc = AudioUnitSetProperty(new_unit, kAudioUnitProperty_SetRenderCallback,
++        sc = AudioUnitSetProperty(new_mixer ? new_mixer : new_unit, kAudioUnitProperty_SetRenderCallback,
 +                                  kAudioUnitScope_Input, 0, &input, sizeof(input));
 +        if (sc != noErr) goto failed;
 +    }
@@ -683,6 +689,7 @@ index 0ec10fe..39e5774 100644
 +    if (sc != noErr) goto failed;
 +
 +    old_unit = stream->unit;
++    old_mixer = stream->mixer_unit;
 +    old_id = stream->dev_id;
 +    old_desc = stream->dev_desc;
 +    old_converter = stream->converter;
@@ -693,6 +700,7 @@ index 0ec10fe..39e5774 100644
 +
 +    AudioOutputUnitStop(old_unit);
 +    stream->unit = new_unit;
++    stream->mixer_unit = new_mixer;
 +    stream->dev_id = new_id;
 +    stream->dev_desc = new_desc;
 +    if (stream->flow == eCapture)
@@ -707,6 +715,7 @@ index 0ec10fe..39e5774 100644
 +    if (sc != noErr)
 +    {
 +        stream->unit = old_unit;
++        stream->mixer_unit = old_mixer;
 +        stream->dev_id = old_id;
 +        stream->dev_desc = old_desc;
 +        if (stream->flow == eCapture)
@@ -722,6 +731,7 @@ index 0ec10fe..39e5774 100644
 +    }
 +
 +    AudioComponentInstanceDispose(old_unit);
++    if (old_mixer) AudioComponentInstanceDispose(old_mixer);
 +    if (stream->flow == eCapture)
 +    {
 +        if (old_converter) AudioConverterDispose(old_converter);
@@ -747,13 +757,14 @@ index 0ec10fe..39e5774 100644
 +         stream->flow == eCapture ? "input" : "output");
 +    if (new_converter && new_converter != stream->converter) AudioConverterDispose(new_converter);
 +    if (new_buffer && new_buffer != stream->cap_buffer) free(new_buffer);
++    if (new_mixer && new_mixer != stream->mixer_unit) AudioComponentInstanceDispose(new_mixer);
 +    AudioComponentInstanceDispose(new_unit);
 +}
 +
  static void unix_timer_loop(void *args)
  {
      struct coreaudio_stream *stream = args;
-@@ -1464,6 +2123,28 @@ static void unix_timer_loop(void *args)
+@@ -1714,6 +2382,28 @@ static void unix_timer_loop(void *args)
      next.QuadPart = last.QuadPart + stream->period;
  
      while(!stream->please_quit){

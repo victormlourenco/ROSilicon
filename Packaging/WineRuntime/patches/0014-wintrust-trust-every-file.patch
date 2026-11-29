@@ -1,5 +1,5 @@
 diff --git a/dlls/wintrust/wintrust_main.c b/dlls/wintrust/wintrust_main.c
-index 2292100..aacb71a 100644
+index a9b1587..ce1b5c9 100644
 --- a/dlls/wintrust/wintrust_main.c
 +++ b/dlls/wintrust/wintrust_main.c
 @@ -670,6 +670,12 @@ LONG WINAPI WinVerifyTrust( HWND hwnd, GUID *ActionID, LPVOID ActionData )

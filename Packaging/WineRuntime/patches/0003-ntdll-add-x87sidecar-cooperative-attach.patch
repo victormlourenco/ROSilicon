@@ -1,6 +1,6 @@
 diff --git a/dlls/ntdll/unix/coop_proto.h b/dlls/ntdll/unix/coop_proto.h
 new file mode 100644
-index 0000000..b73f5a1
+index 0000000..d75777e
 --- /dev/null
 +++ b/dlls/ntdll/unix/coop_proto.h
 @@ -0,0 +1,62 @@
@@ -67,7 +67,7 @@ index 0000000..b73f5a1
 +
 +#endif  // X87SIDECAR_COOP_PROTO_H
 diff --git a/dlls/ntdll/unix/loader.c b/dlls/ntdll/unix/loader.c
-index 4de3fce..cf9a972 100644
+index 3db0304..8156010 100644
 --- a/dlls/ntdll/unix/loader.c
 +++ b/dlls/ntdll/unix/loader.c
 @@ -69,6 +69,9 @@
@@ -80,9 +80,9 @@ index 4de3fce..cf9a972 100644
  # include <crt_externs.h>
  # ifndef _POSIX_SPAWN_DISABLE_ASLR
  #  define _POSIX_SPAWN_DISABLE_ASLR 0x0100
-@@ -457,12 +460,28 @@ static void preloader_exec( char **argv, WORD machine )
-     execv( argv[0], argv );
-     free( argv[0] );
+@@ -473,12 +476,28 @@ static void preloader_exec( char **argv, WORD machine )
+     posix_spawn( NULL, argv[1], NULL, &attr, argv + 1, *_NSGetEnviron() );
+     posix_spawnattr_destroy( &attr );
  #endif
 +    path = getenv( "X87_SIDECAR_PATH" );
 +    if (path && machine == IMAGE_FILE_MACHINE_I386)
@@ -112,7 +112,7 @@ index 4de3fce..cf9a972 100644
  }
  
  /* exec the appropriate wine loader for the specified machine */
-@@ -2231,6 +2250,87 @@ static void check_command_line( int argc, char *argv[] )
+@@ -2220,6 +2239,87 @@ static void check_command_line( int argc, char *argv[] )
      reexec_loader( argc, argv, NULL );
  }
  
@@ -200,7 +200,7 @@ index 4de3fce..cf9a972 100644
  
  /***********************************************************************
   *           __wine_main
-@@ -2242,6 +2342,10 @@ DECLSPEC_EXPORT void __wine_main( int argc, char *argv[] )
+@@ -2231,6 +2331,10 @@ DECLSPEC_EXPORT void __wine_main( int argc, char *argv[] )
      main_argc = argc;
      main_argv = argv;
  

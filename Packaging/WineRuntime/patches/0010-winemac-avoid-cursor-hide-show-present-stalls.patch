@@ -1,8 +1,8 @@
 diff --git a/dlls/winemac.drv/cocoa_app.h b/dlls/winemac.drv/cocoa_app.h
-index aac27fc..db6bd9d 100644
+index 3540af7..60b9d21 100644
 --- a/dlls/winemac.drv/cocoa_app.h
 +++ b/dlls/winemac.drv/cocoa_app.h
-@@ -84,6 +84,8 @@ @interface WineApplicationController : NSObject <NSApplicationDelegate>
+@@ -81,6 +81,8 @@ @interface WineApplicationController : NSObject <NSApplicationDelegate>
      int         cursorFrame;
      NSTimer*    cursorTimer;
      NSCursor*   cursor;
@@ -12,10 +12,10 @@ index aac27fc..db6bd9d 100644
      BOOL        cursorHidden;
      BOOL        clientWantsCursorHidden;
 diff --git a/dlls/winemac.drv/cocoa_app.m b/dlls/winemac.drv/cocoa_app.m
-index 760ddbf..9dc7103 100644
+index 120ebff..b59782a 100644
 --- a/dlls/winemac.drv/cocoa_app.m
 +++ b/dlls/winemac.drv/cocoa_app.m
-@@ -205,6 +205,7 @@ - (void) dealloc
+@@ -206,6 +206,7 @@ - (void) dealloc
          [clipCursorHandler release];
          [cursorTimer release];
          [cursorFrames release];
@@ -23,7 +23,7 @@ index 760ddbf..9dc7103 100644
          [latentDisplayModes release];
          [originalDisplayModes release];
          [keyWindows release];
-@@ -1024,38 +1025,65 @@ - (BOOL) areDisplaysCaptured
+@@ -1000,38 +1001,65 @@ - (BOOL) areDisplaysCaptured
          return ([originalDisplayModes count] > 0 || displaysCapturedForFullscreen);
      }
  
@@ -104,7 +104,7 @@ index 760ddbf..9dc7103 100644
                  cursorHidden = FALSE;
              }
          }
-@@ -1083,6 +1111,8 @@ - (void) setCursor:(NSCursor*)newCursor
+@@ -1059,6 +1087,8 @@ - (void) setCursor:(NSCursor*)newCursor
      {
          if (newCursor != cursor)
          {
@@ -113,7 +113,7 @@ index 760ddbf..9dc7103 100644
              [cursor release];
              cursor = [newCursor retain];
              cursorIsCurrent = FALSE;
-@@ -1104,6 +1134,8 @@ - (void) setCursor
+@@ -1080,6 +1110,8 @@ - (void) setCursor
          hotSpot = cgpoint_mac_from_win(hotSpot);
          self.cursor = [[[NSCursor alloc] initWithImage:image hotSpot:NSPointFromCGPoint(hotSpot)] autorelease];
          [image release];
@@ -122,7 +122,7 @@ index 760ddbf..9dc7103 100644
          [self unhideCursor];
      }
  
-@@ -1150,7 +1182,18 @@ - (void) setCursorWithFrames:(NSArray*)frames
+@@ -1126,7 +1158,18 @@ - (void) setCursorWithFrames:(NSArray*)frames
                  [[NSRunLoop currentRunLoop] addTimer:cursorTimer forMode:NSRunLoopCommonModes];
              }
  
@@ -142,7 +142,7 @@ index 760ddbf..9dc7103 100644
          }
      }
  
-@@ -2341,6 +2384,12 @@ - (void)applicationDidBecomeActive:(NSNotification *)notification
+@@ -2317,6 +2360,12 @@ - (void)applicationDidBecomeActive:(NSNotification *)notification
          // movement deltas are invalidated.  Make sure the next mouse move event
          // starts over from an absolute baseline.
          forceNextMouseMoveAbsolute = TRUE;

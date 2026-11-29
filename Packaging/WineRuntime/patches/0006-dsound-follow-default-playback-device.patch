@@ -1,5 +1,5 @@
 diff --git a/dlls/dsound/dsound.c b/dlls/dsound/dsound.c
-index d4cc0cd..65eba23 100644
+index f070398..5d8e6f8 100644
 --- a/dlls/dsound/dsound.c
 +++ b/dlls/dsound/dsound.c
 @@ -41,6 +41,9 @@
@@ -26,7 +26,7 @@ index d4cc0cd..65eba23 100644
          InterlockedExchange(&device->terminated, TRUE);
          SetEvent(device->sleepev);
          if (device->thread) {
-@@ -239,6 +249,7 @@ static HRESULT DirectSoundDevice_Initialize(DirectSoundDevice ** ppDevice, LPCGU
+@@ -240,6 +250,7 @@ static HRESULT DirectSoundDevice_Initialize(DirectSoundDevice ** ppDevice, LPCGU
      GUID devGUID;
      DirectSoundDevice *device;
      IMMDevice *mmdevice;
@@ -34,7 +34,7 @@ index d4cc0cd..65eba23 100644
  
      TRACE("(%p,%s)\n",ppDevice,debugstr_guid(lpcGUID));
  
-@@ -247,6 +258,9 @@ static HRESULT DirectSoundDevice_Initialize(DirectSoundDevice ** ppDevice, LPCGU
+@@ -248,6 +259,9 @@ static HRESULT DirectSoundDevice_Initialize(DirectSoundDevice ** ppDevice, LPCGU
          return DSERR_ALREADYINITIALIZED;
      }
  
@@ -44,7 +44,7 @@ index d4cc0cd..65eba23 100644
      /* Default device? */
      if (!lpcGUID || IsEqualGUID(lpcGUID, &GUID_NULL))
          lpcGUID = &DSDEVID_DefaultPlayback;
-@@ -316,11 +330,54 @@ static HRESULT DirectSoundDevice_Initialize(DirectSoundDevice ** ppDevice, LPCGU
+@@ -317,11 +331,54 @@ static HRESULT DirectSoundDevice_Initialize(DirectSoundDevice ** ppDevice, LPCGU
      device->thread = CreateThread(0, 0, DSOUND_mixthread, device, 0, 0);
      SetThreadPriority(device->thread, THREAD_PRIORITY_TIME_CRITICAL);
  
@@ -100,7 +100,7 @@ index d4cc0cd..65eba23 100644
      DirectSoundDevice * device,
      LPCDSBUFFERDESC dsbd,
 diff --git a/dlls/dsound/dsound_main.c b/dlls/dsound/dsound_main.c
-index e2b9b81..6cbbf97 100644
+index e2b9b81..17e7884 100644
 --- a/dlls/dsound/dsound_main.c
 +++ b/dlls/dsound/dsound_main.c
 @@ -167,6 +167,116 @@ static void release_mmdevenum(IMMDeviceEnumerator *devenum, HRESULT init_hr)
@@ -221,10 +221,10 @@ index e2b9b81..6cbbf97 100644
          GUID *guid)
  {
 diff --git a/dlls/dsound/dsound_private.h b/dlls/dsound/dsound_private.h
-index fc6fbfd..63006c7 100644
+index fc894b0..9122a5f 100644
 --- a/dlls/dsound/dsound_private.h
 +++ b/dlls/dsound/dsound_private.h
-@@ -102,6 +102,8 @@ struct DirectSoundDevice
+@@ -96,6 +96,8 @@ struct DirectSoundDevice
      IAudioRenderClient *render;
  
      HANDLE sleepev, thread;
@@ -233,7 +233,7 @@ index fc6fbfd..63006c7 100644
  };
  
  /* reference counted buffer memory for duplicated buffer memory */
-@@ -203,6 +205,8 @@ HRESULT DSOUND_Create(REFIID riid, void **ppv);
+@@ -187,6 +189,8 @@ HRESULT DSOUND_Create(REFIID riid, void **ppv);
  HRESULT DSOUND_Create8(REFIID riid, void **ppv);
  HRESULT IDirectSoundImpl_Create(IUnknown *outer_unk, REFIID riid, void **ppv, BOOL has_ds8);
  void DSOUND_ParseSpeakerConfig(DirectSoundDevice *device);
