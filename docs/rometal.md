@@ -119,6 +119,24 @@ backbuffer that is not the window's size is scaled, not cropped. Fullscreen
 works the way DXVK does it: a display-mode change and a borderless window
 over the monitor.
 
+### The encoding thread
+
+Executing a stream into Metal costs about as much CPU as the client's own
+recording of it, and under Rosetta both are slow. So `rometal.so` executes
+streams on a thread of its own (`rometal-encoder`). A submit queues the
+stream and returns, and the client records the next frame meanwhile.
+`d3d9.dll` writes into three stream buffers in turn, and a submit returns as
+soon as the next one is free. Calls that need an answer (readbacks,
+attaching and detaching windows, shutdown) first wait for the thread to
+finish everything, then run on the client's thread as before. Only one
+thread ever touches the Metal state, and Wine's Mac driver is only ever
+called from the client's.
+
+On the benchmark, presenting every tenth frame so the time is CPU, it takes
+a frame from 1.27 ms to 0.73. `ROMETAL_SYNC=1` executes on the client's
+thread again, for comparison. `ROMETAL_STATS` shows how long the client's
+thread waited in `rometal.so` and how long encoding took.
+
 ### What happens to a frame
 
 1. D3D9 calls change state on the PE side. Nothing crosses yet.
@@ -127,7 +145,7 @@ over the monitor.
 3. A `LockRect`/`Unlock` records the changed rectangle, copied into the
    stream. A buffer lock widens a dirty range that is uploaded before the next
    draw that reads it, carrying D3D9's DISCARD and NOOVERWRITE meanings along.
-4. `Present` hands the stream to `rometal.so`, which executes it in order. An
+4. `Present` hands the stream to `rometal.so`, whose encoding thread executes it in order. An
    upload into a texture nothing is reading writes straight into shared
    memory. One the GPU may still be reading is renamed instead: it gets new
    storage from a pool, the draws already recorded keep the old storage, and
@@ -268,10 +286,6 @@ field behind ⌥ is the place to set them.
   own test and benchmark. The client is the test that counts. A first run
   with `ROMETAL_LOG=2` shows which entry points it reaches that ROMetal does
   not implement, and whether it ever creates a shader.
-- **It encodes on the client's thread.** The stream is executed inside the
-  `Present` call. Handing it to a thread of its own on the unix side would
-  overlap Metal encoding with the next frame's recording. The protocol already
-  allows it, since streams are self-contained.
 - The constant blocks are re-sent whole when they change. The 880-byte
   fixed-function block changes on every switch between 2D and 3D sprites.
   Caching blocks on the unix side and naming them by index would cut that.

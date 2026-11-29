@@ -19,7 +19,7 @@
 
 #include <stdint.h>
 
-#define ROMTL_PROTOCOL_VERSION 1u
+#define ROMTL_PROTOCOL_VERSION 2u
 
 /* ---- unix calls -------------------------------------------------------- */
 
@@ -30,6 +30,7 @@ enum {
     ROMTL_CALL_SUBMIT,
     ROMTL_CALL_READBACK,
     ROMTL_CALL_LOG,
+    ROMTL_CALL_DETACH_WINDOW,
     ROMTL_CALL_COUNT
 };
 
@@ -58,13 +59,28 @@ typedef struct romtl_attach_window_params {
 
 #define ROMTL_SUBMIT_COMMIT 0x1u /* end the Metal command buffer after this stream */
 #define ROMTL_SUBMIT_WAIT   0x2u /* and wait for the GPU to finish it */
+#define ROMTL_SUBMIT_DRAIN  0x4u /* return only once every stream submitted so far has been executed */
 
+/*
+ * Streams are executed by a thread of rometal.so's own: a submit queues the
+ * stream and returns, and the client records the next frame meanwhile. The
+ * stream's memory therefore stays rometal.so's until it has been executed;
+ * `next` names the buffer d3d9.dll will write into next, and the call
+ * returns once that one is free.
+ */
 typedef struct romtl_submit_params {
     uint32_t data;   /* in: guest address of the first command */
     uint32_t size;   /* in: bytes */
     uint32_t flags;  /* in: ROMTL_SUBMIT_* */
     uint32_t status; /* out */
+    uint32_t next;   /* in: guest address of the buffer to be written next, 0 for none */
+    uint32_t pad;
 } romtl_submit_params;
+
+typedef struct romtl_detach_window_params {
+    uint32_t swapchain_id;
+    uint32_t pad;
+} romtl_detach_window_params;
 
 /*
  * Copies a rectangle of a texture into guest memory, in the texture's storage
@@ -525,5 +541,6 @@ ROMTL_STATIC_ASSERT(sizeof(romtl_ps_stage) == 64, "romtl_ps_stage");
 ROMTL_STATIC_ASSERT(sizeof(romtl_ps_constants) == 592, "romtl_ps_constants");
 ROMTL_STATIC_ASSERT(sizeof(romtl_cmd_set_vs_transform) == 16 + sizeof(romtl_vs_transform), "set_vs_transform");
 ROMTL_STATIC_ASSERT(sizeof(romtl_cmd_clear) == 28, "romtl_cmd_clear");
+ROMTL_STATIC_ASSERT(sizeof(romtl_submit_params) == 24, "romtl_submit_params");
 
 #endif /* ROMETAL_PROTOCOL_H */

@@ -24,9 +24,11 @@ void SwapChain::Teardown()
         m_backbuffer = nullptr;
     }
     if (m_attached) {
-        romtl_cmd_id *c = m_device->Stream().Cmd<romtl_cmd_id>(ROMTL_OP_DETACH_WINDOW);
-        c->id = m_id;
-        m_device->Stream().Submit(ROMTL_SUBMIT_COMMIT);
+        // Wine's Mac driver is only ever called from the client's thread, so
+        // this is a call of its own rather than a command for rometal.so's.
+        m_device->Stream().Submit(ROMTL_SUBMIT_COMMIT | ROMTL_SUBMIT_DRAIN);
+        romtl_detach_window_params dp = { m_id, 0 };
+        BridgeCall(ROMTL_CALL_DETACH_WINDOW, &dp);
         m_attached = false;
     }
     if (m_id) {

@@ -88,10 +88,16 @@ NTSTATUS BridgeCall(unsigned code, void *args)
 
 bool CmdStream::Init(uint32_t capacity)
 {
-    m_buf = (uint8_t *)VirtualAlloc(nullptr, capacity, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
-    m_cap = m_buf ? capacity : 0;
+    for (int i = 0; i < kBuffers; ++i) {
+        m_bufs[i] = (uint8_t *)VirtualAlloc(nullptr, capacity, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
+        if (!m_bufs[i]) return false;
+        m_caps[i] = capacity;
+    }
+    m_index = 0;
+    m_buf = m_bufs[0];
+    m_cap = m_caps[0];
     m_used = 0;
-    return m_buf != nullptr;
+    return true;
 }
 
 uint8_t *CmdStream::Reserve(uint32_t size)
@@ -99,17 +105,20 @@ uint8_t *CmdStream::Reserve(uint32_t size)
     if (m_used + size > m_cap) {
         Submit(0);
         if (size > m_cap) {
-            // One command bigger than the whole stream — a large texture
-            // level. Grow to fit; the stream is empty after the submit.
+            // One command bigger than a whole buffer — a large texture level.
+            // The buffer about to be written is free (Submit waited for it),
+            // so it can be replaced by a bigger one.
             uint32_t cap = m_cap;
             while (cap < size) cap *= 2;
             VirtualFree(m_buf, 0, MEM_RELEASE);
             m_buf = (uint8_t *)VirtualAlloc(nullptr, cap, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
-            m_cap = m_buf ? cap : 0;
             if (!m_buf) {
                 Log(1, "out of memory growing the command stream to %u bytes", cap);
                 abort();
             }
+            m_cap = cap;
+            m_bufs[m_index] = m_buf;
+            m_caps[m_index] = m_cap;
             RLOG_INFO("command stream grew to %u bytes", cap);
         }
     }
@@ -121,15 +130,20 @@ uint8_t *CmdStream::Reserve(uint32_t size)
 uint32_t CmdStream::Submit(uint32_t flags)
 {
     if (!m_used && !flags) return ROMTL_OK;
+    int next = (m_index + 1) % kBuffers;
     romtl_submit_params p;
     p.data = GuestAddress(m_buf);
     p.size = m_used;
     p.flags = flags;
     p.status = ROMTL_OK;
+    p.next = GuestAddress(m_bufs[next]);
+    p.pad = 0;
     NTSTATUS st = BridgeCall(ROMTL_CALL_SUBMIT, &p);
+    m_index = next;
+    m_buf = m_bufs[next];
+    m_cap = m_caps[next];
     m_used = 0;
     if (st) {
-        // A fault inside rometal.so: the rest of that stream never ran.
         RLOG_WARN("submit of %u bytes faulted in rometal.so (status %#lx)", p.size, (unsigned long)st);
         return ROMTL_ERR_STREAM;
     }

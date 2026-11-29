@@ -60,13 +60,20 @@ public:
         return reinterpret_cast<T *>(p);
     }
 
-    // Hands everything recorded so far to rometal.so.
+    // Hands everything recorded so far to rometal.so, whose own thread
+    // executes it; recording carries on in the next buffer meanwhile.
     uint32_t Submit(uint32_t flags);
     bool Empty() const { return m_used == 0; }
 
 private:
     uint8_t *Reserve(uint32_t size);
 
+    // Three buffers in turn: one being recorded, the others queued or being
+    // executed. rometal.so returns from a submit once the next one is free.
+    static constexpr int kBuffers = 3;
+    uint8_t *m_bufs[kBuffers] = {};
+    uint32_t m_caps[kBuffers] = {};
+    int m_index = 0;
     uint8_t *m_buf = nullptr;
     uint32_t m_cap = 0;
     uint32_t m_used = 0;

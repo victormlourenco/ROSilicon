@@ -20,6 +20,7 @@
 #import <QuartzCore/CAMetalLayer.h>
 #include <dispatch/dispatch.h>
 #include <dlfcn.h>
+#include <pthread.h>
 #include <stdatomic.h>
 #include <stdarg.h>
 #include <stdio.h>
@@ -43,6 +44,7 @@ typedef NTSTATUS_T (*unixlib_entry_t)(void *args);
 
 static int log_level = 1; /* 0 quiet, 1 warnings, 2 info, 3 debug */
 static int stats_enabled;
+static int sync_mode; /* ROMETAL_SYNC=1: execute streams on the client's thread, as before */
 static int rename_disabled; /* ROMETAL_NO_RENAME=1: the old in-pass uploads, for comparison */
 
 static void rlog(int level, const char *fmt, ...) __attribute__((format(printf, 2, 3)));
@@ -651,6 +653,8 @@ static struct {
     uint64_t breaks[8];
     uint64_t rt_versions;
     uint64_t depth_stores_skipped;
+    double submit_seconds, wait_seconds; /* executing streams, and of that time blocked */
+    double client_blocked_seconds;       /* the client's thread waiting inside submits */
     double last_report;
 } stats;
 
@@ -861,7 +865,9 @@ static void ensure_cmdbuf(void)
 {
     if (cmdbuf) return;
     if (!frame_slot_taken) {
+        double w0 = stats_enabled ? now_seconds() : 0;
         dispatch_semaphore_wait(frames_in_flight, DISPATCH_TIME_FOREVER);
+        if (stats_enabled) stats.wait_seconds += now_seconds() - w0;
         frame_slot_taken = 1;
     }
     /* Retained references, deliberately: a texture the client destroys
@@ -2098,9 +2104,12 @@ static void detach_window(uint32_t id)
     memset(s, 0, sizeof(*s));
 }
 
+static void drain(void);
+
 static NTSTATUS_T call_attach_window(void *args)
 {
     romtl_attach_window_params *p = args;
+    drain();
     struct macdrv_functions_t *m = macdrv();
     p->status = ROMTL_ERR_NO_WINDOW;
     if (!device || !m) return 0;
@@ -2143,6 +2152,18 @@ static void report_stats(void)
             stats.uploads_bytes / f / 1024.0, stats.ring_bytes / f / 1024.0, stats.submits / f,
             stats.up_direct / f, stats.up_rename_whole / f, stats.up_rename_copy / f, stats.up_in_pass / f, stats.up_new_textures / f,
             pso_count, ring_count);
+    {
+        /* Where a frame's CPU time goes: the frame interval is all of it;
+         * rometal.so's share is the submits, less what it spent blocked on a
+         * drawable or a free frame slot; the rest is the client and the
+         * recording in d3d9.dll. */
+        double interval = dt * 1000.0 / f;
+        double encode = stats.submit_seconds * 1000.0 / f, blocked = stats.wait_seconds * 1000.0 / f;
+        double client_wait = stats.client_blocked_seconds * 1000.0 / f;
+        if (sync_mode) client_wait = encode;
+        fprintf(stderr, "rometal:   CPU per frame: %.2f ms interval; client thread waits %.2f ms in rometal.so; encoding %.2f ms (%.2f ms of it blocked on display/GPU) on the %s thread\n",
+                interval, client_wait, encode, blocked, sync_mode ? "client's" : "encoding");
+    }
     fprintf(stderr, "rometal:   GPU %.2f ms/frame; render-target uses moved ahead of the frame: %.1f/frame; depth stores skipped: %.1f/frame\n",
             atomic_exchange(&gpu_time_us, 0) / 1000.0 / f, stats.rt_versions / f, stats.depth_stores_skipped / f);
     fprintf(stderr, "rometal:   pass breaks per frame:");
@@ -2196,7 +2217,9 @@ static void cmd_present(const romtl_cmd_present *c)
             s->layer.displaySyncEnabled = sync ? YES : NO;
             s->sync = sync;
         }
+        double w0 = stats_enabled ? now_seconds() : 0;
         id<CAMetalDrawable> drawable = [s->layer nextDrawable];
+        if (stats_enabled) stats.wait_seconds += now_seconds() - w0;
         if (drawable) {
             ensure_cmdbuf();
             MTLRenderPassDescriptor *rp = [MTLRenderPassDescriptor renderPassDescriptor];
@@ -2314,6 +2337,8 @@ static NTSTATUS_T call_init(void *args)
         stats_enabled = st && *st && *st != '0';
         const char *nr = getenv("ROMETAL_NO_RENAME");
         rename_disabled = nr && *nr && *nr != '0';
+        const char *sy = getenv("ROMETAL_SYNC");
+        sync_mode = sy && *sy && *sy != '0';
         const char *rv = getenv("ROMETAL_RT_VERSIONS");
         rt_versions_disabled = !(rv && *rv && *rv != '0');
         p->log_level = (uint32_t)log_level;
@@ -2386,6 +2411,7 @@ static NTSTATUS_T call_init(void *args)
 static NTSTATUS_T call_shutdown(void *args)
 {
     (void)args;
+    drain();
     @autoreleasepool {
         commit(1);
         for (uint32_t i = 0; i < swapchain_cap; ++i) detach_window(i);
@@ -2393,17 +2419,135 @@ static NTSTATUS_T call_shutdown(void *args)
     return 0;
 }
 
+/*
+ * The encoding thread. Executing a stream — turning it into Metal calls —
+ * is about as much CPU as the client's own recording of it, and under
+ * Rosetta both are slow. Done on the client's thread it adds to every frame;
+ * done here it overlaps with the client recording the next one. Only one
+ * thread ever touches the Metal state: this one, or the client's after a
+ * drain, for the calls that need an answer.
+ */
+#define QUEUE_SIZE 8
+
+typedef struct queued_stream { const uint8_t *data; uint32_t size, flags; } queued_stream;
+
+static pthread_mutex_t queue_lock = PTHREAD_MUTEX_INITIALIZER;
+static pthread_cond_t queue_ready = PTHREAD_COND_INITIALIZER;
+static pthread_cond_t queue_done = PTHREAD_COND_INITIALIZER;
+static queued_stream stream_queue[QUEUE_SIZE];
+static int queue_head, queue_count;
+static const uint8_t *executing;       /* the stream the worker is on, NULL when idle */
+static int async_started;
+
+static void execute_submitted(const uint8_t *data, uint32_t size, uint32_t flags)
+{
+    @autoreleasepool {
+        double t0 = stats_enabled ? now_seconds() : 0;
+        execute_stream(data, size);
+        if (flags & (ROMTL_SUBMIT_COMMIT | ROMTL_SUBMIT_WAIT)) {
+            if (pending_clear) ensure_render();
+            commit((flags & ROMTL_SUBMIT_WAIT) != 0);
+        }
+        if (stats_enabled) stats.submit_seconds += now_seconds() - t0;
+    }
+}
+
+static void *worker_main(void *arg)
+{
+    (void)arg;
+    pthread_setname_np("rometal-encoder");
+    pthread_set_qos_class_self_np(QOS_CLASS_USER_INTERACTIVE, 0);
+    pthread_mutex_lock(&queue_lock);
+    for (;;) {
+        while (!queue_count) pthread_cond_wait(&queue_ready, &queue_lock);
+        queued_stream q = stream_queue[queue_head];
+        queue_head = (queue_head + 1) % QUEUE_SIZE;
+        queue_count--;
+        executing = q.data;
+        pthread_mutex_unlock(&queue_lock);
+
+        execute_submitted(q.data, q.size, q.flags);
+
+        pthread_mutex_lock(&queue_lock);
+        executing = NULL;
+        pthread_cond_broadcast(&queue_done);
+    }
+    return NULL;
+}
+
+/* Whether the worker still has `data` queued or in hand. Call with the lock. */
+static int stream_busy(const uint8_t *data)
+{
+    if (!data) return 0;
+    if (executing == data) return 1;
+    for (int i = 0; i < queue_count; ++i)
+        if (stream_queue[(queue_head + i) % QUEUE_SIZE].data == data) return 1;
+    return 0;
+}
+
+/* Waits until every submitted stream has been executed. After it, the
+ * caller's thread may use the Metal state until it submits again. */
+static void drain(void)
+{
+    if (!async_started) return;
+    pthread_mutex_lock(&queue_lock);
+    while (queue_count || executing) pthread_cond_wait(&queue_done, &queue_lock);
+    pthread_mutex_unlock(&queue_lock);
+}
+
 static NTSTATUS_T call_submit(void *args)
 {
     romtl_submit_params *p = args;
-    @autoreleasepool {
-        if (!device) { p->status = ROMTL_ERR_NO_DEVICE; return 0; }
-        stats.submits++;
-        p->status = execute_stream(GUEST_PTR(p->data), p->size);
-        if (p->flags & (ROMTL_SUBMIT_COMMIT | ROMTL_SUBMIT_WAIT)) {
-            if (pending_clear) { ensure_render(); }
-            commit((p->flags & ROMTL_SUBMIT_WAIT) != 0);
+    if (!device) { p->status = ROMTL_ERR_NO_DEVICE; return 0; }
+    p->status = ROMTL_OK;
+    stats.submits++;
+    if (sync_mode) {
+        execute_submitted(GUEST_PTR(p->data), p->size, p->flags);
+        return 0;
+    }
+    if (!async_started) {
+        pthread_t t;
+        pthread_attr_t attr;
+        pthread_attr_init(&attr);
+        pthread_attr_setstacksize(&attr, 8u << 20);
+        if (pthread_create(&t, &attr, worker_main, NULL) == 0) {
+            pthread_detach(t);
+            async_started = 1;
+        } else {
+            WARN("could not start the encoding thread; encoding on the client's");
+            sync_mode = 1;
+            execute_submitted(GUEST_PTR(p->data), p->size, p->flags);
+            return 0;
         }
+        pthread_attr_destroy(&attr);
+    }
+    double t0 = now_seconds();
+    pthread_mutex_lock(&queue_lock);
+    while (queue_count == QUEUE_SIZE) pthread_cond_wait(&queue_done, &queue_lock);
+    if (p->size || p->flags) {
+        stream_queue[(queue_head + queue_count) % QUEUE_SIZE] = (queued_stream){ GUEST_PTR(p->data), p->size, p->flags };
+        queue_count++;
+        pthread_cond_signal(&queue_ready);
+    }
+    if (p->flags & (ROMTL_SUBMIT_WAIT | ROMTL_SUBMIT_DRAIN)) {
+        while (queue_count || executing) pthread_cond_wait(&queue_done, &queue_lock);
+    } else {
+        /* The client may write into its next buffer once nothing reads it. */
+        const uint8_t *next = GUEST_PTR(p->next);
+        while (stream_busy(next)) pthread_cond_wait(&queue_done, &queue_lock);
+    }
+    pthread_mutex_unlock(&queue_lock);
+    if (stats_enabled) stats.client_blocked_seconds += now_seconds() - t0;
+    return 0;
+}
+
+static NTSTATUS_T call_detach_window(void *args)
+{
+    romtl_detach_window_params *p = args;
+    drain();
+    @autoreleasepool {
+        end_encoders();
+        detach_window(p->swapchain_id);
     }
     return 0;
 }
@@ -2411,6 +2555,7 @@ static NTSTATUS_T call_submit(void *args)
 static NTSTATUS_T call_readback(void *args)
 {
     romtl_readback_params *p = args;
+    drain();
     @autoreleasepool {
         texture_slot *t = get_texture(p->texture_id);
         p->status = ROMTL_ERR_BAD_ID;
@@ -2453,7 +2598,7 @@ static NTSTATUS_T call_log(void *args)
 
 __attribute__((visibility("default")))
 const unixlib_entry_t __wine_unix_call_funcs[ROMTL_CALL_COUNT] = {
-    call_init, call_shutdown, call_attach_window, call_submit, call_readback, call_log,
+    call_init, call_shutdown, call_attach_window, call_submit, call_readback, call_log, call_detach_window,
 };
 
 /* Every parameter block is made of fixed-width fields and guest addresses
@@ -2461,5 +2606,5 @@ const unixlib_entry_t __wine_unix_call_funcs[ROMTL_CALL_COUNT] = {
  * serve both tables. */
 __attribute__((visibility("default")))
 const unixlib_entry_t __wine_unix_call_wow64_funcs[ROMTL_CALL_COUNT] = {
-    call_init, call_shutdown, call_attach_window, call_submit, call_readback, call_log,
+    call_init, call_shutdown, call_attach_window, call_submit, call_readback, call_log, call_detach_window,
 };
