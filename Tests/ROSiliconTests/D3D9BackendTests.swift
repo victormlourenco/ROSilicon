@@ -6,7 +6,7 @@ import Testing
 struct D3D9BackendTests {
 
     /// Nobody gets ROMetal without asking for it. It is the experimental half
-    /// of the picker, and the client is only known to run on DXVK.
+    /// of the picker: it plays the client, but on one Mac so far.
     @Test func dxvkIsTheDefault() {
         #expect(D3D9Backend.default == .dxvk)
     }

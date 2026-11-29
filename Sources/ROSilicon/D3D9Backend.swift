@@ -19,8 +19,9 @@ enum D3D9Backend: String, CaseIterable, Identifiable, Sendable {
     case dxvk
     case rometal
 
-    /// DXVK, until ROMetal has been played on: it is the stack the client is
-    /// known to run on. The menu is how ROMetal gets tried.
+    /// DXVK, the stack the client has run on longest. ROMetal plays the
+    /// client too, but has only been played on one Mac so far; the menu is
+    /// how it gets tried until it has seen more.
     static let `default` = D3D9Backend.dxvk
 
     /// Names a backend outright, ahead of the menu's choice, for comparing
