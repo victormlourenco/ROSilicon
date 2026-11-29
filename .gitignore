@@ -22,3 +22,9 @@
 # The Vulkan loader and KosmicKrisp tools/kosmickrisp/build.sh produces
 # (make kosmickrisp), which make runtime takes until a published runtime has them
 /.kosmickrisp/
+
+# ROMetal as tools/rometal/build.sh stages it (make rometal), and its build and
+# test leftovers. No checked-in fallback: without a staging the app ships
+# without ROMetal
+/.rometal/
+/.rometal-build/

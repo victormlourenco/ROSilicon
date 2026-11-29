@@ -27,6 +27,7 @@ WINE_RUNTIME ?= $(CURDIR)/.wine-runtime
 STEAM_STUB   ?= $(CURDIR)/.steam-stub
 D9VK         ?= $(CURDIR)/.d9vk
 KOSMICKRISP  ?= $(CURDIR)/.kosmickrisp
+ROMETAL      ?= $(CURDIR)/.rometal
 
 STEAM_STUB_EXE := $(STEAM_STUB)/steam_stub.exe
 STEAM_STUB_SRC := tools/steam-stub/steam_stub.c tools/steam-stub/build.sh
@@ -45,15 +46,22 @@ KOSMICKRISP_DYLIB := $(KOSMICKRISP)/libvulkan_kosmickrisp.dylib
 KOSMICKRISP_SRC   := tools/kosmickrisp/build.sh Packaging/KosmicKrisp/source-lock.json \
                      $(wildcard Packaging/KosmicKrisp/patches/*.patch)
 
+# ROMetal, the Direct3D 9 renderer in Renderer/. Built from this repository in
+# seconds, so it is an ordinary file target: rebuilt when a source changes.
+ROMETAL_DLL := $(ROMETAL)/d3d9.dll
+ROMETAL_SRC := tools/rometal/build.sh tools/rometal/make-builtin.py tools/rometal/validate.sh \
+               $(wildcard Renderer/include/*.h Renderer/bridge/*.c Renderer/unix/*.m Renderer/unix/*.metal \
+                          Renderer/d3d9/*.h Renderer/d3d9/*.cpp Renderer/d3d9/*.def)
+
 # build.sh reads these out of the environment; unset and empty both mean "here".
-export APP_OUT WINE_RUNTIME STEAM_STUB D9VK
+export APP_OUT WINE_RUNTIME STEAM_STUB D9VK ROMETAL
 
 .DEFAULT_GOAL := app
 .PHONY: all app app-no-wine dmg run test clean help validate_wine_runtime \
         validate_steam_stub update-mtld3d update-x87sidecar update-moltenvk restore runtime \
         release-runtime bundle steam-stub steam-stub-toolchain \
         validate_d9vk dxvk dxvk-toolchain d9vk d9vk-toolchain \
-        kosmickrisp kosmickrisp-toolchain
+        kosmickrisp kosmickrisp-toolchain rometal rometal-test rometal-bench
 
 # Everything the app can ship, then the app and the disk image holding it.
 #
@@ -105,7 +113,7 @@ test:
 # does `make d9vk`. Only this folder's copies go: a WINE_RUNTIME, STEAM_STUB or
 # D9VK pointed elsewhere is left alone.
 clean:
-	rm -rf .build .wine-runtime .steam-stub .d9vk .kosmickrisp "$(OUT)/$(APP_NAME).app" "$(OUT)"/$(APP_NAME)-*.dmg
+	rm -rf .build .wine-runtime .steam-stub .d9vk .kosmickrisp .rometal .rometal-build "$(OUT)/$(APP_NAME).app" "$(OUT)"/$(APP_NAME)-*.dmg
 
 help:
 	@echo "The main ones"
@@ -113,6 +121,7 @@ help:
 	@echo "  make bundle      check what is built, then the .app and the .dmg"
 	@echo "  make dxvk        build DXVK's d3d9.dll, one per Vulkan driver, into .d9vk"
 	@echo "  make kosmickrisp build the Vulkan loader and KosmicKrisp into .kosmickrisp"
+	@echo "  make rometal     build ROMetal, the Direct3D 9 renderer in Renderer/, into .rometal"
 	@echo "  make runtime     build the Wine runtime from source into .wine-runtime"
 	@echo "  make clean       remove the build products"
 	@echo
@@ -128,6 +137,8 @@ help:
 	@echo "  make release-runtime  publish .wine-runtime as a GitHub release"
 	@echo "  make update-moltenvk  move the MoltenVK pin to the latest release"
 	@echo "  make steam-stub  build the Steam stub into .steam-stub"
+	@echo "  make rometal-test  run ROMetal's pixel test under the Wine runtime"
+	@echo "  make rometal-bench time ROMetal against DXVK on a Ragnarok-shaped load"
 	@echo "  make <name>-toolchain  install what that build needs, with Homebrew"
 	@echo "                   (steam-stub, dxvk, kosmickrisp)"
 	@echo
@@ -135,6 +146,7 @@ help:
 	@echo "WINE_RUNTIME=<dir> ships a Wine tree other than .wine-runtime."
 	@echo "STEAM_STUB=<dir>   ships a Steam stub other than .steam-stub."
 	@echo "D9VK=<dir>         ships d3d9.dll (and kosmickrisp/d3d9.dll) other than .d9vk's."
+	@echo "ROMETAL=<dir>      ships a ROMetal other than .rometal's."
 	@echo "FILTER=<name>      runs only the matching tests."
 
 validate_wine_runtime:
@@ -216,6 +228,22 @@ dxvk-toolchain:
 	@tools/d9vk/build.sh --lock "$(D9VK_KK_LOCK)" --output "$(D9VK_KK_DLL)"
 
 d9vk-toolchain: dxvk-toolchain
+
+# ROMetal: d3d9.dll, its bridge rometal.dll and the Metal unixlib rometal.so,
+# all from Renderer/. A couple of seconds, and nothing to clone.
+$(ROMETAL_DLL): $(ROMETAL_SRC)
+	@tools/rometal/build.sh --output "$(ROMETAL)"
+
+rometal: $(ROMETAL_DLL)
+
+# Its own test client, never the game: draws what Ragnarok draws and checks
+# the pixels it reads back. Needs .wine-runtime.
+rometal-test: $(ROMETAL_DLL)
+	@tools/rometal/run-test.sh
+	@tools/rometal/run-test.sh --ex
+
+rometal-bench: $(ROMETAL_DLL)
+	@tools/rometal/run-bench.sh
 
 validate_d9vk:
 	@tools/d9vk/validate.sh --d9vk "$(D9VK)"

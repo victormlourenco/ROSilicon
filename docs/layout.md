@@ -14,12 +14,20 @@ tools/wine-runtime/      build, assemble, validate, package and restore the runt
 tools/steam-stub/        the Steam stub's source, and the scripts around it
 tools/d9vk/              build and validate DXVK's d3d9.dll
 tools/kosmickrisp/       build the x86_64 Vulkan loader and KosmicKrisp
+tools/rometal/           build, validate, test and benchmark ROMetal
+Renderer/                ROMetal, Direct3D 9 straight onto Metal; see docs/rometal.md
+  include/               the wire protocol both sides share
+  d3d9/                  d3d9.dll, the i686 PE the client loads
+  bridge/                rometal.dll, the Wine builtin that reaches the unixlib
+  unix/                  rometal.so and the shaders: Metal, on Wine's unix side
+  test/                  the pixel test and the benchmark
 tools/publish-wiki.sh    copies wiki/ to the GitHub wiki
 wiki/                    the wiki's pages, as files; see wiki/README.md
 .wine-runtime/           the Wine tree the app ships (gitignored, `make restore`)
 .steam-stub/             the built Steam stub (gitignored, `make steam-stub`)
 .d9vk/                   the built d3d9.dll, and kosmickrisp/d3d9.dll (gitignored, `make dxvk`)
 .kosmickrisp/            the built loader and driver (gitignored, `make kosmickrisp`)
+.rometal/                the staged ROMetal (gitignored, `make rometal`)
 Resources/
   d9vk/d3d9.dll          Direct3D 9 to Vulkan, the fallback when .d9vk is empty
   d9vk/kosmickrisp/      the same for KosmicKrisp, built from DXVK master
@@ -38,6 +46,7 @@ Sources/ROSilicon/
   FunctionKeys.swift     the Mac's F1–F12 mode, borrowed while the game runs
   LaunchOptions.swift    WINEDEBUG and the extra variables, as typed
   X87Backend.swift       the choice between the two x87 hooks
+  D3D9Backend.swift      the choice between DXVK and ROMetal
   VulkanDriver.swift     KosmicKrisp or MoltenVK, by macOS version
   DiscordPresence.swift  the game's activity in the Discord app, over its local socket
   Status.swift           what is installed right now
