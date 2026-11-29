@@ -129,7 +129,7 @@ backbuffer) the drawable is the screen's own pixel size and Present's
 nearest copy does the upscale, so the client's pixels stay sharp. It is not
 left to the layer's filter: once the window covers the screen, macOS may
 hand the drawable straight to the display, whose scaler smooths it. A
-window dragged to an odd size is scaled bilinearly.
+backbuffer at any other scale is scaled bilinearly.
 
 ### Fullscreen
 
@@ -352,8 +352,8 @@ How it runs there:
 
 ## What is in the way
 
-- **Untested in the client:** resizing the window, several clients at once,
-  and any Mac but an M4 Max. Fullscreen and Cmd-Tab have been played on. On a smaller Apple GPU
+- **Untested in the client:** several clients at once, and any Mac but an
+  M4 Max. Fullscreen and Cmd-Tab have been played on. On a smaller Apple GPU
   the per-character render-target cost above is the likely limit, and
   `ROMETAL_RT_VERSIONS=1` is the first thing to try there.
 - The constant blocks are re-sent whole when they change. The 880-byte
