@@ -61,7 +61,7 @@ export APP_OUT WINE_RUNTIME STEAM_STUB D9VK ROMETAL
         validate_steam_stub update-mtld3d update-x87sidecar update-moltenvk restore runtime \
         release-runtime bundle steam-stub steam-stub-toolchain \
         validate_d9vk dxvk dxvk-toolchain d9vk d9vk-toolchain \
-        kosmickrisp kosmickrisp-toolchain rometal rometal-test rometal-bench
+        kosmickrisp kosmickrisp-toolchain rometal rometal-test rometal-bench validate_rometal
 
 # Everything the app can ship, then the app and the disk image holding it.
 #
@@ -79,6 +79,7 @@ export APP_OUT WINE_RUNTIME STEAM_STUB D9VK ROMETAL
 # `make runtime` for that.
 all:
 	$(MAKE) dxvk
+	$(MAKE) rometal
 	$(MAKE) kosmickrisp
 	$(MAKE) $(WINE_RUNTIME)/bin/wine
 	$(MAKE) bundle
@@ -249,6 +250,9 @@ validate_d9vk:
 	@tools/d9vk/validate.sh --d9vk "$(D9VK)"
 	@tools/d9vk/validate.sh --d9vk "$(D9VK)/kosmickrisp"
 
+validate_rometal:
+	@tools/rometal/validate.sh --rometal "$(ROMETAL)"
+
 # The Vulkan loader and KosmicKrisp, x86_64, from the Mesa and Khronos sources
 # Packaging/KosmicKrisp/source-lock.json pins. They are runtime inputs rather
 # than something build.sh copies: `make runtime` takes them from here the first
@@ -270,4 +274,4 @@ kosmickrisp-toolchain:
 # them rather than failing on their absence. Building DXVK here is what keeps a
 # release off the checked-in fallback that an ordinary `make` is allowed to use.
 bundle: validate_wine_runtime $(STEAM_STUB_EXE) validate_steam_stub \
-        $(D9VK_DLL) $(D9VK_KK_DLL) validate_d9vk dmg
+        $(D9VK_DLL) $(D9VK_KK_DLL) validate_d9vk $(ROMETAL_DLL) validate_rometal dmg
