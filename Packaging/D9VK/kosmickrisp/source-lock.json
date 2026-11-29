@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "repository": "https://github.com/K0bin/dxvk",
   "branch": "master",
-  "commit": "7df3596eed49cb79f07c18869a1a9a8c067efe04",
+  "commit": "654a2410e795883bca660383c95a09a0c00e471e",
   "patches": [
     "patches/0001-dxvk-make-kosmickrisp-missing-features-optional.patch",
     "patches/0002-d3d9-address-up-draws-with-firstvertex.patch",
