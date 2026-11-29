@@ -1,14 +1,20 @@
 {
   "schemaVersion": 1,
-  "runtimeRevision": 17,
+  "runtimeRevision": 20,
   "wine": {
-    "version": "11.15",
+    "version": "11.23",
     "repository": "https://github.com/WineAndAqua/wine.git",
-    "branch": "wine-11.15-macos",
-    "commit": "216d705494413fd74efc01c7ddac21b426b6e744"
+    "branch": "wine-11.23-macos",
+    "commit": "281a30e6a19de20b17373c357ca70ee238f67477"
   },
   "mtld3d": {
     "version": "v0.7.0"
+  },
+  "moltenvk": {
+    "version": "v1.4.2",
+    "repository": "KhronosGroup/MoltenVK",
+    "asset": "MoltenVK-macos-privateapi.tar",
+    "assetSha256": "282099b522f2371a5fc1c2f0956daffb7235ee3bb28a2d0c65d8dc00397b6c1a"
   },
   "overlays": {
     "winerosetta": [],
@@ -38,7 +44,7 @@
       {
         "source": "libMoltenVK.dylib",
         "destination": "lib/external/libMoltenVK.dylib",
-        "sha256": "db1a839363fd92d0ca002b2c229469710fff105583594f03066e30a9b21926b7"
+        "sha256": "3ac2eb7b1b4a69a533c6a0197a8bfb1a8869cc72a933d53b9c94f95491a59b83"
       },
       {
         "source": "libSDL2-2.0.0.dylib",
@@ -99,6 +105,16 @@
         "source": "libunistring.5.dylib",
         "destination": "lib/external/libunistring.5.dylib",
         "sha256": "1c6ad5ca707d27a1a87e0dd351898366bff69a43b4cb86e1c41d66299fc29f40"
+      },
+      {
+        "source": "libvulkan.1.dylib",
+        "destination": "lib/external/libvulkan.1.dylib",
+        "sha256": "7f703917d31921686843bfd81ca46466fef524c163b13729996ec00347b84af6"
+      },
+      {
+        "source": "libvulkan_kosmickrisp.dylib",
+        "destination": "lib/external/libvulkan_kosmickrisp.dylib",
+        "sha256": "20e7eff154d1c117daf4a3d24416ba63a337ce21c8fb71ab30d2be07c9a0ec75"
       }
     ]
   }

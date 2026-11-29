@@ -1,4 +1,5 @@
 diff --git a/loader/wine_info.plist.in b/loader/wine_info.plist.in
+index 6495b8f..2cd63c2 100644
 --- a/loader/wine_info.plist.in
 +++ b/loader/wine_info.plist.in
 @@ -9,11 +9,11 @@

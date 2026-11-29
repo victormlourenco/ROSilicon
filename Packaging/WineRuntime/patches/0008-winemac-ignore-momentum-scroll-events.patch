@@ -1,8 +1,8 @@
 diff --git a/dlls/winemac.drv/cocoa_app.m b/dlls/winemac.drv/cocoa_app.m
-index b0cc447c543..3a84b2ccc5e 100644
+index b59782a..0b3d1df 100644
 --- a/dlls/winemac.drv/cocoa_app.m
 +++ b/dlls/winemac.drv/cocoa_app.m
-@@ -1728,6 +1728,14 @@
+@@ -1741,6 +1741,14 @@ - (void) handleMouseButton:(NSEvent*)theEvent
  
      - (void) handleScrollWheel:(NSEvent*)theEvent
      {
@@ -17,7 +17,7 @@ index b0cc447c543..3a84b2ccc5e 100644
          WineWindow* window;
  
          if (mouseCaptureWindow)
-@@ -1835,13 +1843,16 @@
+@@ -1812,13 +1820,16 @@ - (void) handleScrollWheel:(NSEvent*)theEvent
                     So, negate the X scroll value to translate. */
                  x = -x;
  

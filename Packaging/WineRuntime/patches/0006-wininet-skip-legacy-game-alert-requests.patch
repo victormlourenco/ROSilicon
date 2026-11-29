@@ -1,5 +1,5 @@
 diff --git a/dlls/wininet/http.c b/dlls/wininet/http.c
-index ae746db..994021e 100644
+index 5f3a586..dad0587 100644
 --- a/dlls/wininet/http.c
 +++ b/dlls/wininet/http.c
 @@ -1759,10 +1759,37 @@ static BOOL HTTP_DealWithProxy(appinfo_t *hIC, http_session_t *session, http_req
