@@ -199,7 +199,7 @@ for icd in kosmickrisp_icd.json moltenvk_icd.json; do
 done
 
 # Wine's application menu is titled after the Info.plist embedded in the
-# loader (0013-loader-name-the-app-rosilicon.patch): a tree built without it
+# loader (0009-loader-name-the-app-rosilicon.patch): a tree built without it
 # shows the game under whatever name its builder chose.
 loader="$runtime/lib/wine/x86_64-unix/wine"
 strings -a "$loader" | grep -q '<string>com.rosilicon.wine</string>' || {

@@ -36,7 +36,7 @@ runtime targets macOS 14, like the app.
 
 Wine's Mac driver titles its application menu — and the Hide and Quit items in
 it — after the `CFBundleName` of the Info.plist embedded in its loader.
-[0013-loader-name-the-app-rosilicon.patch](../Packaging/WineRuntime/patches/0013-loader-name-the-app-rosilicon.patch)
+[0009-loader-name-the-app-rosilicon.patch](../Packaging/WineRuntime/patches/0009-loader-name-the-app-rosilicon.patch)
 makes that ROSilicon (`com.rosilicon.wine`), and `validate.sh` refuses a tree
 without it. The process itself is still `wine` to macOS, as it always was.
 
@@ -74,7 +74,7 @@ The client's copy-protection component calls `WinVerifyTrust` on
 reimplementation, so the call fails with
 `TRUST_E_NOSIGNATURE` and the client aborts — a false positive by construction,
 since Wine's DLLs can never carry a Microsoft signature.
-[0014-wintrust-trust-every-file.patch](../Packaging/WineRuntime/patches/0014-wintrust-trust-every-file.patch)
+[0010-wintrust-trust-every-file.patch](../Packaging/WineRuntime/patches/0010-wintrust-trust-every-file.patch)
 makes Wine's `WinVerifyTrust` return `ERROR_SUCCESS` for every file, and
 `WinVerifyTrustEx` with it, since it calls through `WinVerifyTrust`.
 
