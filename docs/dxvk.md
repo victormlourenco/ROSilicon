@@ -38,11 +38,11 @@ with the patches in
   found last time, instead of hashing the whole pipeline state and repacking
   every fixed-function attribute on each switch.
 
-On an M4 Max, a Ragnarok-shaped test — 3,000 one-quad `DrawPrimitiveUP` sprites
-a frame, 30% of them world-transformed, a texture change every four, with
+KosmicKrisp itself carries two more, see [KosmicKrisp](kosmickrisp.md). On an
+M4 Max, a Ragnarok-shaped test — 3,000 one-quad `DrawPrimitiveUP` sprites a
+frame, 30% of them world-transformed, a texture change every four, with
 presentation taken out of the timing — went from 6.0 ms a frame to 3.4 with all
-of them and two KosmicKrisp patches that are no longer carried (see
-[KosmicKrisp](kosmickrisp.md)), and drew the same pixels. The `moltenvk-version` build on MoltenVK does
+of them, and drew the same pixels. The `moltenvk-version` build on MoltenVK does
 it in 2.7: master on KosmicKrisp has no dynamic uniform buffers, so a constant
 upload or a texture change still costs a descriptor set per draw.
 

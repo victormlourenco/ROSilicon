@@ -5,7 +5,7 @@
 # Wine's host side runs as x86_64 under Rosetta 2, so everything it dlopen()s
 # has to be x86_64 too, and LunarG's KosmicKrisp is arm64 only. It is built
 # here from the Mesa release Packaging/KosmicKrisp/source-lock.json pins, with
-# any patches it lists for Mesa applied in order, in two passes:
+# the patches it lists for Mesa applied in order, in two passes:
 #
 #   1. mesa_clc and vtn_bindgen2, native arm64: build-time compilers that need
 #      LLVM, SPIRV-LLVM-Translator and libclc, which Homebrew only has as arm64.

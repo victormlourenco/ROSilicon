@@ -114,7 +114,7 @@
       {
         "source": "libvulkan_kosmickrisp.dylib",
         "destination": "lib/external/libvulkan_kosmickrisp.dylib",
-        "sha256": "35a6c401c64e343416c0928a8a263b37b1e8a1d00faff52526e537e1b98188f2"
+        "sha256": "20e7eff154d1c117daf4a3d24416ba63a337ce21c8fb71ab30d2be07c9a0ec75"
       }
     ]
   }

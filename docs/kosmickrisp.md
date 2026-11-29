@@ -113,12 +113,20 @@ a device-local-only memory type, would fix the same problem another way.
 
 ## The patches it carries
 
-None: the build is Mesa `main` at the locked commit, as it is. It used to carry
-two of ours for speed, one that left the unbound dynamic-buffer slots out of
-the root table it uploads on every dirty draw and one that kept 64 free upload
-buffers per command pool instead of 32. They came out with the move to the
-6faf597 pin. `build.sh` still applies any patches the lock lists under
-`mesa.patches`, from `Packaging/KosmicKrisp/patches/`, should one be needed again.
+Two, both ours and both for speed, listed in the source lock and kept in
+[Packaging/KosmicKrisp/patches/](../Packaging/KosmicKrisp/patches/).
+KosmicKrisp keeps a 2 KiB root table of push constants, set addresses, vertex
+state and dynamic buffers, and uploads it again on every draw that changes any
+of it — for a fixed-function game, every draw after a texture or matrix change.
+**0001** leaves out the 1 KiB of dynamic buffer slots nothing has bound, which
+DXVK never uses, and **0002** lets a command pool keep 64 free upload buffers
+instead of 32, since those uploads run to several MiB a frame and every buffer
+past the limit was a new Metal heap next frame. Together they took a test
+drawing 3,000 sprites, each with its own texture, from 4.7 ms a frame to 2.9.
+
+Neither is upstream, and both are worth rechecking on a bump: `main` still
+uploads the whole root table on every dirty draw and still keeps 32 free BOs,
+which is what makes them worth carrying.
 
 ## Getting it into the runtime
 

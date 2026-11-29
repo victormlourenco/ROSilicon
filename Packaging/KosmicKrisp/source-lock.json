@@ -3,7 +3,11 @@
   "mesa": {
     "repository": "https://gitlab.freedesktop.org/mesa/mesa.git",
     "branch": "main",
-    "commit": "6faf5977d56fb4d7b859a6047590e30b2573f811"
+    "commit": "6faf5977d56fb4d7b859a6047590e30b2573f811",
+    "patches": [
+      "patches/0001-kk-Upload-only-the-written-dynamic-buffers-of-the-root-table.patch",
+      "patches/0002-kk-Keep-more-free-upload-BOs-per-command-pool.patch"
+    ]
   },
   "loader": {
     "repository": "https://github.com/KhronosGroup/Vulkan-Loader.git",
