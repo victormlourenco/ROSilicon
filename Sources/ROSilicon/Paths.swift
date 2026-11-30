@@ -237,6 +237,12 @@ struct Paths: Sendable {
         // from a newer Mac must not name KosmicKrisp where it cannot run.
         for key in VulkanDriver.inheritedKeys { env[key] = nil }
         env["VK_DRIVER_FILES"] = wineRoot.appending(path: vulkan.onThisMac.manifest).path
+        // msync: events, mutexes and semaphores wait on Mach primitives in
+        // process instead of a round trip to the wineserver, which runs as
+        // translated x86_64 here. Set for every wine, because a server and
+        // its clients must agree on it. WINEMSYNC=0 in the launcher's own
+        // environment turns it off, for telling an msync bug from the game's.
+        env["WINEMSYNC"] = env["WINEMSYNC"] ?? "1"
         // Wine dlopen()s freetype, gnutls, the Vulkan loader and SDL2 by leaf
         // name; the bundle keeps them here rather than relying on a system copy.
         let dyld = env["DYLD_LIBRARY_PATH"].map { ":\($0)" } ?? ""
