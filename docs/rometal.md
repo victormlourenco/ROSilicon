@@ -266,6 +266,13 @@ edges, textures sampled across the world, effects. The client's 2D art is
   centres (sharp bilinear), so a linear filter does not soften text and icons
   that were crisp at 1x. `ROMETAL_SHARP_TEXELS=0` turns that off.
 
+A render target the client draws with a depth buffer stored at a larger
+scale is promoted to that scale for good, contents carried over, so the two
+line up. The client does this: it draws render targets smaller than the
+backbuffer (997x626, 220x238) with the backbuffer's own depth buffer, which
+D3D9 allows, and without the promotion those draws went without depth at
+any render scale above 1 (pixel test 23).
+
 On the client-shaped benchmark (M4 Max): 0.98 ms/frame at 1x, 1.5 at 2x,
 4.3 at 3x and 4.8 at 4x.
 

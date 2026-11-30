@@ -160,6 +160,7 @@ typedef struct swapchain_slot {
     double pixel_scale;   // screen pixels per point at that decision
     double view_w, view_h; // the layer's size in points at that decision
     uint32_t bb_w, bb_h;  // the backbuffer's size at that decision
+    uint32_t bb_scale;    // and its storage scale
     id<MTLTexture> xbr_corners; // an upscaler's per-pixel decisions, the backbuffer's size
 } swapchain_slot;
 
@@ -1549,7 +1550,7 @@ static void cmd_destroy_texture(uint32_t id)
  * properties would be a message send each, and under Rosetta a pool lookup
  * made of hundreds of those cost more than the upload itself. */
 typedef struct texture_shape {
-    uint32_t format, flags, width, height, levels;
+    uint32_t format, flags, width, height, levels, scale;
 } texture_shape;
 
 typedef struct pooled_texture {
@@ -1562,7 +1563,7 @@ static pooled_texture texture_pool[TEXTURE_POOL_SIZE];
 
 static texture_shape shape_of(const texture_slot *t)
 {
-    texture_shape s = { t->format, t->flags, t->width, t->height, t->levels };
+    texture_shape s = { t->format, t->flags, t->width, t->height, t->levels, t->scale };
     return s;
 }
 
@@ -1879,6 +1880,8 @@ static void describe_target(char *out, size_t n, uint32_t id)
                   (t->flags & ROMTL_TEX_DEPTH_STENCIL) ? " depth" : "");
 }
 
+static int rescale_texture(uint32_t tid, uint32_t ds);
+
 static void cmd_set_targets(const romtl_cmd_set_targets *c)
 {
     if (c->color_id == target_color && (render || !pending_clear)) {
@@ -1954,6 +1957,16 @@ retarget:
     target_color = c->color_id;
     target_depth = c->depth_id;
     texture_slot *ct = get_texture(target_color), *dt = get_texture(target_depth);
+    if (ct && dt && dt->scale > ct->scale && (ct->flags & ROMTL_TEX_RENDER_TARGET) &&
+        ct->texture.textureType == MTLTextureType2D) {
+        /* A render target smaller than the backbuffer drawn with the
+         * backbuffer's depth buffer, which D3D9 allows: at a render scale
+         * their pixels would not line up, so the target is promoted to the
+         * depth buffer's scale, for good, contents carried over. */
+        INFO("render target %u (%ux%u) drawn with depth buffer %u: drawn at %ux from now on",
+             target_color, ct->width, ct->height, target_depth, dt->scale);
+        rescale_texture(target_color, dt->scale);
+    }
     target_color_format = ct ? ct->texture.pixelFormat : MTLPixelFormatInvalid;
     target_depth_format = dt ? dt->texture.pixelFormat : MTLPixelFormatInvalid;
     target_width = ct ? ct->width : (dt ? dt->width : 0);
@@ -2470,6 +2483,54 @@ static void report_stats(void)
     stats.last_report = t;
 }
 
+
+/* Gives render target or depth buffer tid new storage at scale ds, its
+ * colour carried over (averaged down or drawn up); depth starts over. Used to
+ * promote a render target the client draws with a depth buffer stored at a
+ * larger scale (see cmd_set_targets). */
+static int rescale_texture(uint32_t tid, uint32_t ds)
+{
+        texture_slot *t = &textures[tid];
+        id<MTLTexture> old = t->texture;
+        MTLTextureDescriptor *d = [[MTLTextureDescriptor alloc] init];
+        d.textureType = old.textureType;
+        d.pixelFormat = old.pixelFormat;
+        d.width = t->width * ds;
+        d.height = t->height * ds;
+        d.mipmapLevelCount = old.mipmapLevelCount;
+        d.usage = old.usage;
+        d.storageMode = old.storageMode;
+        id<MTLTexture> fresh = [device newTextureWithDescriptor:d];
+        [d release];
+        if (!fresh) { WARN("could not rescale texture %u to %ux", tid, ds); return 0; }
+        id<MTLTexture> view = fresh;
+        if (t->sampled != old) {
+            int swz;
+            MTLTextureSwizzleChannels sw = swizzle_for(t->format, &swz);
+            view = [fresh newTextureViewWithPixelFormat:fresh.pixelFormat textureType:fresh.textureType
+                    levels:NSMakeRange(0, fresh.mipmapLevelCount) slices:NSMakeRange(0, 1) swizzle:sw];
+        } else {
+            [view retain];
+        }
+        if (!is_depth_format(t->format)) {
+            texture_slot from = *t, into = *t, *fromp = &from;
+            into.texture = fresh;
+            into.sampled = view;
+            into.scale = ds;
+            int32_t r[4] = { 0, 0, (int32_t)t->width, (int32_t)t->height }, *rp = r;
+            with_temporary_target(&into, 0, 0, MTLLoadActionDontCare, MTLClearColorMake(0, 0, 0, 0),
+                                  ^(uint32_t tw, uint32_t th) { blit_quad(fromp, 0, rp, tw, th, rp, 2); });
+        }
+        [t->sampled release]; /* command buffers hold what they use */
+        [t->texture release];
+        t->texture = fresh;
+        t->sampled = view;
+        t->scale = ds;
+        t->content_version++;
+        rebind_texture(tid);
+        return 1;
+}
+
 /* An upscaler's first pass: every backbuffer pixel's decisions made once,
  * into the swapchain's 16-bit texture, ahead of the present that draws them.
  * `kind` is the analysis pipeline. */
@@ -2536,7 +2597,7 @@ static void cmd_present(const romtl_cmd_present *c)
         double scale = window ? [window backingScaleFactor] : s->layer.contentsScale;
         if (scale < 1) scale = 1;
         if (view.width != s->view_w || view.height != s->view_h || scale != s->pixel_scale || s->nearest < 0 ||
-            s->bb_w != bb->width || s->bb_h != bb->height) {
+            s->bb_w != bb->width || s->bb_h != bb->height || s->bb_scale != bb->scale) {
             double sx = view.width / bb->width, sy = view.height / bb->height;
             int nearest = sx >= 1 && sy >= 1 && fabs(sx - round(sx)) < 0.01 && fabs(sy - round(sy)) < 0.01;
             uint32_t dw = bb->width, dh = bb->height;
@@ -2565,6 +2626,7 @@ static void cmd_present(const romtl_cmd_present *c)
             s->view_w = view.width;
             s->view_h = view.height;
             s->bb_w = bb->width;
+            s->bb_scale = bb->scale;
             s->bb_h = bb->height;
         }
         int sync = c->sync_interval != 0;

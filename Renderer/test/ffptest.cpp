@@ -473,6 +473,32 @@ int main(int argc, char **argv)
             rtSurf->Release(); rtt->Release(); mainRT->Release(); mainDepth->Release();
         }
 
+        // 23. A render target smaller than the backbuffer, drawn with the
+        // backbuffer's own depth buffer (D3D9 allows a larger one), as the
+        // client does: the farther quad must lose to the nearer one, at any
+        // render scale.
+        {
+            IDirect3DTexture9 *rtt = nullptr;
+            IDirect3DSurface9 *rtSurf = nullptr, *mainRT = nullptr;
+            d->CreateTexture(32, 32, 1, D3DUSAGE_RENDERTARGET, D3DFMT_A8R8G8B8, D3DPOOL_DEFAULT, &rtt, nullptr);
+            rtt->GetSurfaceLevel(0, &rtSurf);
+            d->GetRenderTarget(0, &mainRT);
+            d->SetRenderTarget(0, rtSurf);                              // the main depth buffer stays bound
+            d->Clear(0, nullptr, D3DCLEAR_TARGET | D3DCLEAR_ZBUFFER, 0xff0000ff, 1.0f, 0);
+            d->SetFVF(FVF_RHW);
+            d->SetRenderState(D3DRS_ZENABLE, D3DZB_TRUE);
+            d->SetRenderState(D3DRS_ZWRITEENABLE, TRUE);
+            d->SetRenderState(D3DRS_ZFUNC, D3DCMP_LESSEQUAL);
+            Quad(d, 0, 0, 32, 32, 0.3f, 0xffff0000);                  // red, near
+            Quad(d, 0, 0, 32, 32, 0.6f, 0xff00ff00);                  // green, farther: rejected
+            d->SetRenderState(D3DRS_ZENABLE, D3DZB_FALSE);
+            d->SetRenderTarget(0, mainRT);
+            d->SetTexture(0, rtt);
+            TexQuad(d, 8, 244, 40, 252);
+            d->SetTexture(0, nullptr);
+            rtSurf->Release(); rtt->Release(); mainRT->Release();
+        }
+
         // 15. Clear of a rect, after drawing.
         D3DRECT cr = { 168, 128, 200, 160 };
         d->Clear(1, &cr, D3DCLEAR_TARGET, 0xffffff00, 1.0f, 0);
@@ -545,6 +571,7 @@ int main(int argc, char **argv)
             Expect("texture into a render target: texel 1,0", 192, 216, GREEN);
             Expect("texture into a render target: texel 0,1", 176, 232, YELLOW);
             Expect("texture into a render target: transparent texel", 192, 232, BLUE);
+            Expect("smaller render target with the main depth buffer", 24, 248, RED);
             sys->UnlockRect();
             sys->Release();
         }
