@@ -8,7 +8,10 @@
 # Set APP_OUT to build somewhere other than this folder and WINE_RUNTIME to take
 # the Wine tree from somewhere other than .wine-runtime. D9VK points at a folder
 # holding a d3d9.dll built by tools/d9vk/build.sh, which is used in preference
-# to the checked-in one. Pass --no-dmg to build only the .app, and --no-wine to
+# to the checked-in one. ROMETAL points at a ROMetal staged by
+# tools/rometal/build.sh (make rometal), which is optional: without one the
+# app ships without it and its picker hides itself. Pass --no-dmg to build only
+# the .app, and --no-wine to
 # leave the Wine runtime out — quick for working on the UI, but the resulting
 # app cannot install.
 set -euo pipefail
@@ -115,6 +118,17 @@ else
     DXVK_KK="$PKG/Resources/d9vk/kosmickrisp/d3d9.dll"
     DXVK_KK_ORIGIN="checked in"
 fi
+# ROMetal — Direct3D 9 straight onto Metal, built from Renderer/ and offered
+# instead of DXVK behind ⌥. No checked-in fallback: an app ships with it only
+# when make rometal has staged one, and D3D9Backend hides the picker when it is
+# absent, so a build without it is a build that simply has one backend.
+ROMETAL="${ROMETAL:-$PKG/.rometal}"
+if [[ -f "$ROMETAL/d3d9.dll" ]]; then
+    tools/rometal/validate.sh --rometal "$ROMETAL" >/dev/null
+    HAVE_ROMETAL=1
+else
+    HAVE_ROMETAL=0
+fi
 X87_SIDECAR="$PKG/Resources/x87sidecar/x87sidecar"
 # rosettax87_jit, the x87 hook offered instead of x87sidecar behind ⌥. Its
 # loader reads libRuntimeRosettax87 from its own folder, so the two go in
@@ -138,6 +152,11 @@ echo "    d3d9.dll ($DXVK_ORIGIN): $DXVK"
 mkdir -p "$APP/Contents/Resources/kosmickrisp"
 cp "$DXVK_KK" "$APP/Contents/Resources/kosmickrisp/d3d9.dll"
 echo "    kosmickrisp/d3d9.dll ($DXVK_KK_ORIGIN): $DXVK_KK"
+if [[ "$HAVE_ROMETAL" == 1 ]]; then
+    mkdir -p "$APP/Contents/Resources/rometal"
+    ditto "$ROMETAL/d3d9.dll" "$APP/Contents/Resources/rometal/d3d9.dll"
+    echo "    rometal/d3d9.dll: $ROMETAL/d3d9.dll"
+fi
 cp "$STEAM_STUB_EXE" "$APP/Contents/Resources/steam_stub.exe"
 install -m 0755 "$X87_SIDECAR" "$APP/Contents/Resources/x87sidecar"
 # Copied, not re-signed: the loader's own ad-hoc signature carries the debugger
@@ -162,6 +181,21 @@ if [[ "$COPY_WINE" == 1 ]]; then
     # codesign seals every file under Resources/; the Finder's leftovers have no
     # business in the signature.
     find "$APP/Contents/Resources/Wine" -name .DS_Store -delete
+    # ROMetal's bridge, rometal.dll and its unixlib rometal.so, goes into the
+    # tree's own lib/wine, where Wine looks for builtins in every process. Not
+    # WINEDLLPATH: the client is started by the patcher, which is started by
+    # the Steam stub, and something in that chain hands its child an
+    # environment of its own, so a variable the launcher sets never reaches
+    # Ragexe. This is the last moment anything may write to the tree; the
+    # signature below seals it. No Wine carries a rometal, so nothing is
+    # replaced.
+    if [[ "$HAVE_ROMETAL" == 1 ]]; then
+        echo "==> overlaying the ROMetal bridge onto the bundled Wine"
+        ditto "$ROMETAL/wine" "$APP/Contents/Resources/Wine/lib/wine"
+        echo "    lib/wine/i386-windows/rometal.dll, lib/wine/x86_64-unix/rometal.so"
+    fi
+elif [[ "$HAVE_ROMETAL" == 1 ]]; then
+    echo "==> skipping the Wine runtime (--no-wine); ROMetal has no bridge to load"
 else
     echo "==> skipping the Wine runtime (--no-wine)"
 fi

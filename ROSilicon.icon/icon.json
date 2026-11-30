@@ -1,29 +1,64 @@
 {
-  "fill" : {
-    "automatic-gradient" : "extended-srgb:0.00000,0.53333,1.00000,1.00000"
-  },
+  "fill-specializations" : [
+    {
+      "value" : {
+        "solid" : "display-p3:0.35833,0.64197,0.30974,1.00000"
+      }
+    },
+    {
+      "appearance" : "dark",
+      "value" : "system-dark"
+    }
+  ],
   "groups" : [
     {
       "layers" : [
         {
-          "blend-mode" : "normal",
-          "fill" : "none",
+          "blend-mode-specializations" : [
+            {
+              "value" : "normal"
+            },
+            {
+              "appearance" : "dark",
+              "value" : "normal"
+            },
+            {
+              "appearance" : "tinted",
+              "value" : "normal"
+            }
+          ],
+          "fill-specializations" : [
+            {
+              "value" : "none"
+            },
+            {
+              "appearance" : "dark",
+              "value" : "automatic"
+            }
+          ],
           "glass-specializations" : [
             {
-              "value" : true
+              "value" : false
             },
             {
-              "appearance" : "light",
-              "value" : true
+              "appearance" : "dark",
+              "value" : false
             },
             {
-              "idiom" : "square",
-              "value" : true
+              "appearance" : "tinted",
+              "value" : false
             }
           ],
           "hidden" : false,
-          "image-name" : "9f15089c-dc1c-4f4f-a3f7-fe32a3ebc323.png",
-          "name" : "9f15089c-dc1c-4f4f-a3f7-fe32a3ebc323"
+          "image-name" : "icon.png",
+          "name" : "icon",
+          "position" : {
+            "scale" : 0.8,
+            "translation-in-points" : [
+              -10.399999999999977,
+              0.7999999999999545
+            ]
+          }
         }
       ],
       "shadow" : {

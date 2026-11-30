@@ -10,9 +10,11 @@
 # on top of it for DXVK, the pinned Wine runtime downloaded by `make restore`,
 # and the two DXVK commits, one per Vulkan driver, cloned by `make dxvk`:
 # MoltenVK's from `Packaging/D9VK/source-lock.json` and KosmicKrisp's from
-# `Packaging/D9VK/kosmickrisp/source-lock.json`. The runtime already carries
-# MoltenVK, KosmicKrisp and the Vulkan loader, so none of them is built here.
-# Nothing else is fetched. It also has to carry the macOS 26 SDK or newer;
+# `Packaging/D9VK/kosmickrisp/source-lock.json`. ROMetal is built from this
+# repository with the same mingw-w64 and Xcode's Metal compiler, which from
+# Xcode 26 is a separate download. The runtime already carries MoltenVK,
+# KosmicKrisp and the Vulkan loader, so none of them is built here. Nothing
+# else is fetched. It also has to carry the macOS 26 SDK or newer;
 # `build.sh` refuses an older one.
 
 name: Release
@@ -156,6 +158,16 @@ jobs:
       - name: Build DXVK
         run: make dxvk
 
+      # ROMetal compiles its shaders with Xcode's Metal compiler, which from
+      # Xcode 26 is a component of its own: the binary is a stub until it has
+      # been downloaded, so the check runs it rather than looking for it.
+      - name: Install the Metal toolchain
+        run: xcrun -sdk macosx metal --version >/dev/null 2>&1 || xcodebuild -downloadComponent MetalToolchain
+
+      # Seconds, from this repository's own sources: nothing to cache.
+      - name: Build ROMetal
+        run: make rometal
+
       # artifact-lock.json's release, which bundle then checks against
       # runtime-lock.json: a lock bumped without `make release-runtime` stops
       # the job there rather than shipping the older tree.
@@ -165,7 +177,8 @@ jobs:
       #- name: Test
       #  run: make test
 
-      # validate_wine_runtime, validate_steam_stub, validate_d9vk, then the .app
+      # validate_wine_runtime, validate_steam_stub, validate_d9vk,
+      # validate_rometal, then the .app
       # and the .dmg. Each build product is already in place by here, so this
       # checks them over rather than building them.
       - name: Build the app and the disk image

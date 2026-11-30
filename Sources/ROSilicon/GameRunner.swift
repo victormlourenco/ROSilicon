@@ -64,6 +64,15 @@ struct GameRunner: Sendable {
     /// The Vulkan driver DXVK renders through. MoltenVK unless someone chose
     /// KosmicKrisp in the menu, and MoltenVK anyway before macOS 26.
     var vulkan = VulkanDriver.default
+    /// What turns the client's Direct3D 9 into Metal. DXVK unless someone
+    /// chose ROMetal in the menu, and DXVK anyway in an app built without it.
+    var d3d9 = D3D9Backend.default
+    /// The resolution ROMetal draws at; meaningless to DXVK.
+    var renderScale = ROMetalRenderScale.default
+    /// Whether ROMetal anti-aliases the world; meaningless to DXVK.
+    var antiAliasing = ROMetalAntiAliasing.default
+    /// Whether ROMetal upscales sprites; meaningless to DXVK.
+    var sprites = ROMetalSpriteUpscaler.default
 
     /// The hook that will actually run, which is none at all before macOS 26.
     /// What the log says and what `prepare()` insists on both follow from
@@ -75,6 +84,11 @@ struct GameRunner: Sendable {
     /// it and `prepare()` links its DXVK, and neither should follow a
     /// preference this Mac cannot honour.
     private var driver: VulkanDriver { vulkan.onThisMac }
+
+    /// The Direct3D 9 backend that will actually load: an app built without
+    /// ROMetal must not have the preference talk about it, log it, or be
+    /// asked to link a DLL it does not carry.
+    private var backend: D3D9Backend { d3d9.asShipped }
 
     /// Shuts down everything in the prefix. Wine's own way of doing it, so a
     /// hung client goes down with it rather than being orphaned.
@@ -117,15 +131,36 @@ struct GameRunner: Sendable {
         let steamExe = try prepare()
 
         var environment = paths.wineEnvironment(x87: x87, vulkan: vulkan)
-        environment["WINEDLLOVERRIDES"] = "d3d9=n,b"        // DXVK instead of Wine's D3D9
-        // Read by MoltenVK alone, and required there: the client crashes
-        // without it. KosmicKrisp ignores it.
-        environment["MVK_CONFIG_SYNCHRONOUS_QUEUE_SUBMITS"] = "1"
-        environment["DXVK_ASYNC"] = "1"
-        await reporter.log(Strings.logVulkanDriver(driver.label))
-        // DXVK renders through KosmicKrisp or MoltenVK, both on Metal, so the
-        // overlay Metal itself draws is the one that shows the frame rate of
-        // the client.
+        // The chosen d3d9.dll instead of Wine's own D3D9.
+        environment["WINEDLLOVERRIDES"] = backend.dllOverrides
+        await reporter.log(Strings.logD3D9Backend(backend.label))
+        if backend == .rometal, renderScale != .x1 {
+            renderScale.apply(to: &environment)
+            await reporter.log(Strings.logRenderScale(renderScale.rawValue))
+        }
+        if backend == .rometal, antiAliasing != .off {
+            antiAliasing.apply(to: &environment)
+            await reporter.log(Strings.logAntiAliasingFXAA)
+        }
+        // At 1× there are no pixels to show finer sprites in, so the menu
+        // greys the choice out there and it is not applied.
+        if backend == .rometal, sprites != .off, renderScale != .x1 {
+            sprites.apply(to: &environment)
+            await reporter.log(Strings.logSprites(sprites.label))
+        }
+        // No Vulkan driver at all under ROMetal, not even the one Wine would
+        // start for its own GPU enumeration.
+        backend.adjustVulkanEnvironment(&environment)
+        if backend.usesVulkan {
+            // Read by MoltenVK alone, and required there: the client crashes
+            // without it. KosmicKrisp ignores it.
+            environment["MVK_CONFIG_SYNCHRONOUS_QUEUE_SUBMITS"] = "1"
+            environment["DXVK_ASYNC"] = "1"
+            await reporter.log(Strings.logVulkanDriver(driver.label))
+        }
+        // Whichever backend ran, the last hop is Metal — DXVK through a
+        // Vulkan driver, ROMetal straight onto it — so the overlay Metal
+        // itself draws is the one that shows the frame rate of the client.
         if metalHUD {
             environment["MTL_HUD_ENABLED"] = "1"
             await reporter.log(Strings.logMetalHUD)
@@ -174,9 +209,9 @@ struct GameRunner: Sendable {
         }
     }
 
-    /// Checks the pieces are in place and links DXVK and the Steam stub, both
-    /// inside the app, into the prefix: DXVK into the prefix's syswow64, the
-    /// stub into drive_c. The links are checked every launch, so one left
+    /// Checks the pieces are in place and links the Direct3D 9 the run asked
+    /// for and the Steam stub, both inside the app, into the prefix: the
+    /// d3d9.dll into the prefix's syswow64, the stub into drive_c. The links are checked every launch, so one left
     /// pointing at an app that has since moved is replaced rather than
     /// followed. Returns the path of steam.exe inside drive_c.
     @discardableResult
@@ -184,9 +219,9 @@ struct GameRunner: Sendable {
         guard FileManager.default.isExecutableFile(atPath: paths.wine.path) else {
             throw RunError.missingWine(paths.wine)
         }
-        let dxvk = Paths.dxvkDLL(for: driver)
-        guard FileManager.default.fileExists(atPath: dxvk.path) else {
-            throw RunError.missingFile("d3d9.dll", dxvk)
+        let d3d9DLL = Paths.d3d9DLL(for: backend, vulkan: driver)
+        guard FileManager.default.fileExists(atPath: d3d9DLL.path) else {
+            throw RunError.missingFile("d3d9.dll", d3d9DLL)
         }
         guard FileManager.default.fileExists(atPath: Paths.steamStub.path) else {
             throw RunError.missingFile("steam_stub.exe", Paths.steamStub)
@@ -205,10 +240,21 @@ struct GameRunner: Sendable {
         // may not have the folder yet; the link is what has to be there.
         try FileManager.default.createDirectory(
             at: paths.syswow64, withIntermediateDirectories: true)
-        try Self.link(dxvk, at: paths.dxvkLink)
+        try Self.link(d3d9DLL, at: paths.dxvkLink)
         // After the new link, never before: between the two there is always a
         // d3d9.dll for a client that happens to be starting.
         Self.removeStaleLink(at: paths.legacyDXVKLink)
+        // ROMetal's d3d9.dll loads its bridge by name, and Wine only finds a
+        // builtin by name when the system folder has a file for it — the
+        // placeholders wineboot writes for its own, which a prefix made
+        // before the bridge existed does not have. The link is that file:
+        // Wine sees the builtin marker and loads the real one, unixlib and
+        // all, from the bundled tree. DXVK has no use for it, so it goes.
+        if backend == .rometal {
+            try Self.link(Paths.rometalBridgeDLL, at: paths.rometalBridgeLink)
+        } else {
+            Self.removeStaleLink(at: paths.rometalBridgeLink)
+        }
         try Self.link(Paths.steamStub, at: steamExe)
         return steamExe
     }

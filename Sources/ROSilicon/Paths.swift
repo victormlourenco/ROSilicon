@@ -52,10 +52,15 @@ struct Paths: Sendable {
     /// d3d9.dll once its own folder holds none.
     var syswow64: URL { driveC.appending(path: "windows/syswow64") }
 
-    /// Where DXVK is linked into the prefix: the system folder rather than the
-    /// game's, so it is not something a reinstall of the client can drop and
-    /// every 32-bit program in the prefix sees the same Direct3D 9.
+    /// Where the run's Direct3D 9 is linked into the prefix — DXVK's d3d9.dll
+    /// or ROMetal's, whichever the backend named: the system folder rather
+    /// than the game's, so it is not something a reinstall of the client can
+    /// drop and every 32-bit program in the prefix sees the same Direct3D 9.
     var dxvkLink: URL { syswow64.appending(path: "d3d9.dll") }
+
+    /// Where ROMetal's bridge is linked into the prefix, so Wine can find the
+    /// builtin by name; see `GameRunner.prepare()`.
+    var rometalBridgeLink: URL { syswow64.appending(path: "rometal.dll") }
 
     /// Where versions up to 0.2.0 put that link, beside Ragexe.exe. Windows
     /// searches the program's own folder first, so one left there would still
@@ -114,6 +119,37 @@ struct Paths: Sendable {
         switch driver {
         case .kosmicKrisp: bundledTools.appending(path: "kosmickrisp/d3d9.dll")
         case .moltenVK: bundledTools.appending(path: "d3d9.dll")
+        }
+    }
+
+    /// Where `build.sh` stages ROMetal, when it was built.
+    static var rometalFolder: URL { bundledTools.appending(path: "rometal") }
+
+    /// ROMetal's `d3d9.dll` — a whole Direct3D 9, so it replaces DXVK rather
+    /// than sitting beside it.
+    static var rometalDLL: URL { rometalFolder.appending(path: "d3d9.dll") }
+
+    /// ROMetal's unixlib, where Metal actually is, inside the bundled Wine
+    /// tree beside the `i386-windows/rometal.dll` it belongs to. `build.sh`
+    /// puts both there before the bundle is signed, since Wine looks for
+    /// builtins in its own lib/wine in every process — including the client,
+    /// which the launcher's environment does not reach. Its presence is what
+    /// says the bridge is there at all.
+    static var rometalBridgeDLL: URL {
+        bundledWineRoot.appending(path: "lib/wine/i386-windows/rometal.dll")
+    }
+
+    static var rometalUnixlib: URL {
+        bundledWineRoot.appending(path: "lib/wine/x86_64-unix/rometal.so")
+    }
+
+    /// The `d3d9.dll` a run links into the prefix: ROMetal's when the menu
+    /// asks for it and the app was built with it, and otherwise the DXVK
+    /// built for `driver`.
+    static func d3d9DLL(for backend: D3D9Backend, vulkan driver: VulkanDriver) -> URL {
+        switch backend {
+        case .dxvk: dxvkDLL(for: driver)
+        case .rometal: rometalDLL
         }
     }
 
