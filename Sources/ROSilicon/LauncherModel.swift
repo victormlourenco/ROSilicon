@@ -57,6 +57,25 @@ final class LauncherModel: ObservableObject {
     ) ?? .default {
         didSet { UserDefaults.standard.set(d3d9Backend.rawValue, forKey: Self.d3d9BackendKey) }
     }
+    /// The resolution ROMetal draws at, from the ⌥ menu. Remembered and
+    /// applied on the next launch; DXVK runs ignore it.
+    @Published var rometalRenderScale = ROMetalRenderScale(
+        rawValue: UserDefaults.standard.integer(forKey: LauncherModel.rometalRenderScaleKey)
+    ) ?? .default {
+        didSet { UserDefaults.standard.set(rometalRenderScale.rawValue, forKey: Self.rometalRenderScaleKey) }
+    }
+    /// Whether ROMetal anti-aliases the game's world, from the ⌥ menu.
+    @Published var rometalAntiAliasing = ROMetalAntiAliasing(
+        rawValue: UserDefaults.standard.string(forKey: LauncherModel.rometalAntiAliasingKey) ?? ""
+    ) ?? .default {
+        didSet { UserDefaults.standard.set(rometalAntiAliasing.rawValue, forKey: Self.rometalAntiAliasingKey) }
+    }
+    /// Whether ROMetal upscales the game's sprites, and with what, from the ⌥ menu.
+    @Published var rometalSprites = ROMetalSpriteUpscaler(
+        rawValue: UserDefaults.standard.string(forKey: LauncherModel.rometalSpritesKey) ?? ""
+    ) ?? .default {
+        didSet { UserDefaults.standard.set(rometalSprites.rawValue, forKey: Self.rometalSpritesKey) }
+    }
     /// Saved immediately, applied on the next Install/Repair or Play. Changing
     /// a preference must not start Wine or initialize a prefix on its own.
     @Published var commandShortcuts = GameKeyboardSettings.load(
@@ -119,6 +138,9 @@ final class LauncherModel: ObservableObject {
     private static let x87BackendKey = "x87Backend"
     private static let vulkanDriverKey = "vulkanDriver"
     private static let d3d9BackendKey = "d3d9Backend"
+    private static let rometalSpritesKey = "rometalSprites"
+    private static let rometalAntiAliasingKey = "rometalAntiAliasing"
+    private static let rometalRenderScaleKey = "rometalRenderScale"
     private static let wineDebugKey = "wineDebug"
     private static let extraEnvironmentKey = "extraEnvironment"
     private static let profileKey = "profile"
@@ -239,7 +261,8 @@ final class LauncherModel: ObservableObject {
         let runner = GameRunner(
             paths: paths, reporter: reporter, metalHUD: metalHUD, options: launchOptions,
             keyboard: GameKeyboardSettings(commandShortcuts: commandShortcuts), x87: x87Backend,
-            vulkan: vulkanDriver, d3d9: d3d9Backend)
+            vulkan: vulkanDriver, d3d9: d3d9Backend,
+            renderScale: rometalRenderScale, antiAliasing: rometalAntiAliasing, sprites: rometalSprites)
         let id = UUID()
         if games.isEmpty {
             failure = nil

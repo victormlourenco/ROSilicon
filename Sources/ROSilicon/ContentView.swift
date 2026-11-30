@@ -36,10 +36,10 @@ struct ContentView: View {
         width: 640, height: LogPanelLayout.collapsedMinimumHeight)
     @State private var transitionSize: CGSize?
 
-    /// The sheets: the text settings behind ⌥, each of the same shape, and
-    /// the name of a new profile.
+    /// The sheets: the text settings behind ⌥, each of the same shape, the
+    /// name of a new profile, and ROMetal's settings.
     private enum Editor: String, Identifiable {
-        case clientURL, wineDebug, environment, newProfile
+        case clientURL, wineDebug, environment, newProfile, rometal
 
         var id: String { rawValue }
     }
@@ -218,6 +218,14 @@ struct ContentView: View {
                     }
                     .pickerStyle(.menu)
                     .help(Strings.d3d9BackendHelp)
+                }
+                // ROMetal's settings are a sheet of their own rather than more
+                // pickers in this menu. Shown in any app built with ROMetal, so
+                // it stays where it is found, but only usable while ROMetal is
+                // what will run: DXVK has no such choices.
+                if D3D9Backend.isROMetalBundled {
+                    Button(Strings.menuROMetalSettings) { editor = .rometal }
+                        .disabled(model.d3d9Backend.asShipped != .rometal)
                 }
                 // Hidden where it cannot decide anything, for the same reason
                 // the hook's picker is: before macOS 26 only MoltenVK runs,
@@ -529,6 +537,70 @@ struct ContentView: View {
                 default: "")
         case .newProfile:
             newProfileSheet
+        case .rometal:
+            rometalSheet
+        }
+    }
+
+    /// ROMetal's settings, together in one box: each a picker with what it
+    /// does under it. Like the menu's choices they are saved as they change
+    /// and take effect on the next launch, so there is nothing to confirm.
+    private var rometalSheet: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text(Strings.rometalSettingsTitle)
+                .font(.headline)
+            Text(Strings.rometalSettingsExplanation)
+                .font(.callout)
+                .foregroundStyle(.secondary)
+            GroupBox {
+                VStack(alignment: .leading, spacing: 14) {
+                    rometalSetting(Strings.menuRenderScaleTitle, help: Strings.renderScaleHelp,
+                                   selection: $model.rometalRenderScale,
+                                   options: ROMetalRenderScale.allCases) { $0.menuLabel }
+                    Divider()
+                    rometalSetting(Strings.menuAATitle, help: Strings.aaHelp,
+                                   selection: $model.rometalAntiAliasing,
+                                   options: ROMetalAntiAliasing.allCases) { $0.menuLabel }
+                    Divider()
+                    // Sprites drawn finer need the pixels to show them in.
+                    rometalSetting(Strings.menuSpritesTitle, help: Strings.spritesHelp,
+                                   selection: $model.rometalSprites,
+                                   options: ROMetalSpriteUpscaler.allCases,
+                                   disabled: model.rometalRenderScale == .x1) { $0.menuLabel }
+                }
+                .padding(8)
+            }
+            HStack {
+                Button(Strings.rometalRestoreDefaults) {
+                    model.rometalRenderScale = .default
+                    model.rometalAntiAliasing = .default
+                    model.rometalSprites = .default
+                }
+                .disabled(model.rometalRenderScale == .default && model.rometalAntiAliasing == .default
+                          && model.rometalSprites == .default)
+                Spacer()
+                Button(Strings.done) { editor = nil }
+                    .keyboardShortcut(.defaultAction)
+            }
+        }
+        .padding(20)
+        .frame(width: 460)
+    }
+
+    private func rometalSetting<Option: Hashable & Identifiable>(
+        _ title: String, help: String, selection: Binding<Option>, options: [Option],
+        disabled: Bool = false, label: @escaping (Option) -> String
+    ) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Picker(title, selection: selection) {
+                ForEach(options) { Text(label($0)).tag($0) }
+            }
+            .pickerStyle(.menu)
+            .disabled(disabled)
+            Text(help)
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
         }
     }
 

@@ -67,6 +67,12 @@ struct GameRunner: Sendable {
     /// What turns the client's Direct3D 9 into Metal. DXVK unless someone
     /// chose ROMetal in the menu, and DXVK anyway in an app built without it.
     var d3d9 = D3D9Backend.default
+    /// The resolution ROMetal draws at; meaningless to DXVK.
+    var renderScale = ROMetalRenderScale.default
+    /// Whether ROMetal anti-aliases the world; meaningless to DXVK.
+    var antiAliasing = ROMetalAntiAliasing.default
+    /// Whether ROMetal upscales sprites; meaningless to DXVK.
+    var sprites = ROMetalSpriteUpscaler.default
 
     /// The hook that will actually run, which is none at all before macOS 26.
     /// What the log says and what `prepare()` insists on both follow from
@@ -128,6 +134,20 @@ struct GameRunner: Sendable {
         // The chosen d3d9.dll instead of Wine's own D3D9.
         environment["WINEDLLOVERRIDES"] = backend.dllOverrides
         await reporter.log(Strings.logD3D9Backend(backend.label))
+        if backend == .rometal, renderScale != .x1 {
+            renderScale.apply(to: &environment)
+            await reporter.log(Strings.logRenderScale(renderScale.rawValue))
+        }
+        if backend == .rometal, antiAliasing != .off {
+            antiAliasing.apply(to: &environment)
+            await reporter.log(Strings.logAntiAliasingFXAA)
+        }
+        // At 1× there are no pixels to show finer sprites in, so the menu
+        // greys the choice out there and it is not applied.
+        if backend == .rometal, sprites != .off, renderScale != .x1 {
+            sprites.apply(to: &environment)
+            await reporter.log(Strings.logSprites(sprites.label))
+        }
         // No Vulkan driver at all under ROMetal, not even the one Wine would
         // start for its own GPU enumeration.
         backend.adjustVulkanEnvironment(&environment)

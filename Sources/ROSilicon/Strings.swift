@@ -39,6 +39,25 @@ enum Strings {
     static var menuD3D9BackendDXVK: String { t("menu.d3d9_backend.dxvk") }
     static var menuD3D9BackendROMetal: String { t("menu.d3d9_backend.rometal") }
     static var d3d9BackendHelp: String { t("help.d3d9_backend") }
+    static var menuRenderScaleTitle: String { t("menu.render_scale") }
+    static var menuRenderScaleNative: String { t("menu.render_scale.native") }
+    static var menuRenderScale2x: String { t("menu.render_scale.x2") }
+    static var menuRenderScale3x: String { t("menu.render_scale.x3") }
+    static var menuRenderScale4x: String { t("menu.render_scale.x4") }
+    static var renderScaleHelp: String { t("help.render_scale") }
+    static var menuROMetalSettings: String { t("menu.rometal_settings") }
+    static var rometalSettingsTitle: String { t("rometal_settings.title") }
+    static var rometalSettingsExplanation: String { t("rometal_settings.explanation") }
+    static var rometalRestoreDefaults: String { t("rometal_settings.restore_defaults") }
+    static var menuAATitle: String { t("menu.aa") }
+    static var menuAAOff: String { t("menu.aa.off") }
+    static var menuAAFXAA: String { t("menu.aa.fxaa") }
+    static var aaHelp: String { t("help.aa") }
+    static var menuSpritesTitle: String { t("menu.sprites") }
+    static var menuSpritesOff: String { t("menu.sprites.off") }
+    static var menuSpritesMMPX: String { t("menu.sprites.mmpx") }
+    static var menuSpritesXBR: String { t("menu.sprites.xbr") }
+    static var spritesHelp: String { t("help.sprites") }
     static var menuVulkanDriver: String { t("menu.vulkan_driver") }
     static var menuVulkanKosmicKrisp: String { t("menu.vulkan_driver.kosmickrisp") }
     static var menuVulkanMoltenVK: String { t("menu.vulkan_driver.moltenvk") }
@@ -201,6 +220,9 @@ enum Strings {
     static var logLaunching: String { t("log.launching") }
     static var logMetalHUD: String { t("log.metal_hud") }
     static func logD3D9Backend(_ name: String) -> String { t("log.d3d9_backend", name) }
+    static func logRenderScale(_ factor: Int) -> String { t("log.render_scale", factor) }
+    static func logSprites(_ name: String) -> String { t("log.sprites", name) }
+    static var logAntiAliasingFXAA: String { t("log.aa_fxaa") }
     static func logVulkanDriver(_ name: String) -> String { t("log.vulkan_driver", name) }
     static var logRosettaX87JIT: String { t("log.rosettax87_jit") }
     static var logX87Disabled: String { t("log.x87_disabled") }
