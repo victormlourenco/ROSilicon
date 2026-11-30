@@ -53,6 +53,35 @@ static int log_level = 1; /* 0 quiet, 1 warnings, 2 info, 3 debug */
 static int stats_enabled;
 static int sync_mode; /* ROMETAL_SYNC=1: execute streams on the client's thread, as before */
 static int rename_disabled; /* ROMETAL_NO_RENAME=1: the old in-pass uploads, for comparison */
+static int sharp_disabled; /* ROMETAL_SHARP=0: plain bilinear at a fractional scale, as before */
+/* ROMETAL_RENDER_SCALE=N: the backbuffer and the targets its size are drawn
+ * at N times the client's resolution. Everything on the wire stays in the
+ * client's pixels; the scale is applied where pixels meet Metal: viewports,
+ * scissor rects, render-pass sizes, copies, uploads and readbacks. */
+static uint32_t render_scale = 1;
+/* ROMETAL_UPSCALER: how a frame shown at more pixels than it has (1x on a
+ * Retina screen) is upscaled, instead of nearest's 2x2 blocks. xbr redraws
+ * the diagonal and curved edges of pixel art, smoothly; mmpx and scale2x
+ * move whole sub-pixels to a neighbour's colour, keeping the art's palette
+ * and hard edges (MMPX with rules that protect outlines and text). */
+enum { UPSCALE_NEAREST, UPSCALE_XBR, UPSCALE_MMPX, UPSCALE_SCALE2X };
+static int upscaler = UPSCALE_NEAREST;
+/* ROMETAL_SPRITES=mmpx|xbr: sprite upscaling. The client draws each
+ * character's sprites into a render target of its own and that onto the
+ * frame, scaled by the camera's zoom and filtered, so by the time there is a
+ * frame a sprite's pixels are soft blobs no frame filter can find edges in.
+ * Instead, every texture drawn into a render target other than the
+ * backbuffer (a sprite) is drawn from a copy upscaled 2x with MMPX or xBR,
+ * and those targets are drawn at render_scale like the backbuffer, so the
+ * detail reaches the screen. Off at a render scale of 1, which has no pixels
+ * to show the detail in. Text and the interface,
+ * drawn straight onto the backbuffer, are left alone. */
+enum { SPRITES_OFF, SPRITES_MMPX, SPRITES_XBR };
+static int sprite_upscaler = SPRITES_OFF;
+/* ROMETAL_AA=fxaa: FXAA on the 3D scene, not the interface. See
+ * find_aa_point. */
+static int scene_aa;
+static int sharp_texels_disabled; /* ROMETAL_SHARP_TEXELS=0: sample the client's 2D art as it asks, even if it blurs */
 
 static void rlog(int level, const char *fmt, ...) __attribute__((format(printf, 2, 3)));
 static void rlog(int level, const char *fmt, ...)
@@ -78,7 +107,9 @@ static void rlog(int level, const char *fmt, ...)
 static id<MTLDevice> device;
 static id<MTLCommandQueue> queue;
 static id<MTLLibrary> library;
-static id<MTLFunction> fn_ffp_vs, fn_ffp_fs, fn_blit_vs, fn_blit_fs, fn_clear_vs, fn_clear_fs;
+static id<MTLFunction> fn_ffp_vs, fn_ffp_fs, fn_blit_vs, fn_blit_fs, fn_clear_vs, fn_clear_fs, fn_present_sharp_fs, fn_present_xbr_fs, fn_xbr_analyze_fs,
+                           fn_present_subpixel_fs, fn_mmpx_analyze_fs, fn_scale2x_analyze_fs,
+                           fn_fxaa_fs;
 static id<MTLTexture> dummy_texture;
 static id<MTLSamplerState> blit_sampler_linear, blit_sampler_nearest;
 static dispatch_semaphore_t frames_in_flight;
@@ -95,7 +126,14 @@ typedef struct texture_slot {
     id<MTLTexture> sampled;   /* what shaders sample: a swizzled view where the format needs one */
     uint32_t format;          /* ROMTL_FMT_* as the PE side writes it */
     uint32_t flags;
-    uint32_t width, height, levels;
+    uint32_t width, height, levels; /* in the client's pixels */
+    uint32_t scale;           /* storage pixels per client pixel: render_scale for DISPLAY_SCALED, else 1 */
+    /* Sprite upscaling: the texture at 2x through MMPX or xBR, for draws into
+     * a sprite target, and which contents it was made from: valid while
+     * upscaled_version == content_version + 1. Every write bumps the
+     * content version. */
+    id<MTLTexture> upscaled;
+    uint32_t content_version, upscaled_version;
     uint64_t last_used;
     /* Serial of the command buffer whose GPU work last wrote the texture —
      * the main one (mip generation, a staged upload) or the upload one that
@@ -121,6 +159,8 @@ typedef struct swapchain_slot {
     int nearest;          // -1 until the first present decides
     double pixel_scale;   // screen pixels per point at that decision
     double view_w, view_h; // the layer's size in points at that decision
+    uint32_t bb_w, bb_h;  // the backbuffer's size at that decision
+    id<MTLTexture> xbr_corners; // an upscaler's per-pixel decisions, the backbuffer's size
 } swapchain_slot;
 
 static texture_slot *textures;
@@ -346,7 +386,8 @@ static ring_alloc ring_allocate(uint32_t size, uint32_t align)
 /* ---- pipeline caches ------------------------------------------------------------ */
 
 typedef struct pso_key {
-    uint32_t kind;          /* 0 ffp, 1 clear, 2 blit */
+    uint32_t kind;          /* 0 ffp, 1 clear, 2 blit, 3 sharp present, 4 xBR present, 5 xBR corners,
+                               6 sub-pixel present, 7 MMPX analysis, 8 Scale2x analysis, 9 FXAA */
     uint32_t color_format;  /* MTLPixelFormat */
     uint32_t depth_format;
     uint32_t blend_enable;
@@ -417,6 +458,13 @@ static id<MTLRenderPipelineState> get_pso(const pso_key *key)
     switch (key->kind) {
     case 0: d.vertexFunction = fn_ffp_vs; d.fragmentFunction = fn_ffp_fs; break;
     case 1: d.vertexFunction = fn_clear_vs; d.fragmentFunction = fn_clear_fs; break;
+    case 3: d.vertexFunction = fn_blit_vs; d.fragmentFunction = fn_present_sharp_fs; break;
+    case 4: d.vertexFunction = fn_blit_vs; d.fragmentFunction = fn_present_xbr_fs; break;
+    case 5: d.vertexFunction = fn_blit_vs; d.fragmentFunction = fn_xbr_analyze_fs; break;
+    case 6: d.vertexFunction = fn_blit_vs; d.fragmentFunction = fn_present_subpixel_fs; break;
+    case 7: d.vertexFunction = fn_blit_vs; d.fragmentFunction = fn_mmpx_analyze_fs; break;
+    case 8: d.vertexFunction = fn_blit_vs; d.fragmentFunction = fn_scale2x_analyze_fs; break;
+    case 9: d.vertexFunction = fn_blit_vs; d.fragmentFunction = fn_fxaa_fs; break;
     default: d.vertexFunction = fn_blit_vs; d.fragmentFunction = fn_blit_fs; break;
     }
     MTLRenderPipelineColorAttachmentDescriptor *ca = d.colorAttachments[0];
@@ -615,7 +663,8 @@ static int frame_slot_taken; /* holds a frames_in_flight slot for cmdbuf */
 
 static uint32_t target_color, target_depth;  /* ids, as SET_TARGETS last named them */
 static int depth_detached;                   /* the client unbound target_depth; see cmd_set_targets */
-static uint32_t target_width, target_height;
+static uint32_t target_width, target_height; /* in the client's pixels */
+static uint32_t target_scale = 1;            /* storage pixels per client pixel of the bound targets */
 static MTLPixelFormat target_color_format, target_depth_format;
 
 /* A clear that has not happened yet: the next pass on these targets starts
@@ -655,6 +704,7 @@ static id<MTLRenderPipelineState> bound_pso;
 static id<MTLBuffer> bound_vb_buffer;
 static uint32_t bound_vb_offset;
 static int encoder_has_draws;
+static uint32_t bound_sharp_texels; /* what the encoder's pixel constants carry in sharp_texels */
 
 /* Statistics, for ROMETAL_STATS. */
 static struct {
@@ -663,6 +713,8 @@ static struct {
     uint64_t breaks[8];
     uint64_t rt_versions;
     uint64_t depth_stores_skipped;
+    uint64_t sprite_upscales;
+    uint64_t aa_frames, aa_applied;
     double submit_seconds, wait_seconds; /* executing streams, and of that time blocked */
     double client_blocked_seconds;       /* the client's thread waiting inside submits */
     double last_report;
@@ -744,7 +796,7 @@ static struct {
     id<MTLRenderCommandEncoder> encoder;
     uint32_t color, depth;
     MTLPixelFormat color_format, depth_format;
-    uint32_t width, height;
+    uint32_t width, height, scale;
     int depth_detached, has_draws;
     uint32_t depth_id_attached;
     int stencil_attached;
@@ -1047,8 +1099,8 @@ static int open_versioned_target(texture_slot *ct, texture_slot *dt)
         if (pending_clear_flags & ROMTL_CLEAR_DEPTH) current_profile->depth_clears++;
     }
     pending_clear = 0;
-    rp.renderTargetWidth = target_width;
-    rp.renderTargetHeight = target_height;
+    rp.renderTargetWidth = target_width * target_scale;
+    rp.renderTargetHeight = target_height * target_scale;
 
     rt_encoder = [[upload_cmdbuf renderCommandEncoderWithDescriptor:rp] retain];
     [rt_encoder setFrontFacingWinding:MTLWindingClockwise];
@@ -1127,8 +1179,8 @@ static int ensure_render(void)
         if (pending_clear && (pending_clear_flags & ROMTL_CLEAR_DEPTH)) current_profile->depth_clears++;
     }
     pending_clear = 0;
-    rp.renderTargetWidth = target_width;
-    rp.renderTargetHeight = target_height;
+    rp.renderTargetWidth = target_width * target_scale;
+    rp.renderTargetHeight = target_height * target_scale;
 
     render = [[cmdbuf renderCommandEncoderWithDescriptor:rp] retain];
     [render setFrontFacingWinding:MTLWindingClockwise];
@@ -1148,9 +1200,10 @@ static int ensure_render(void)
 static void apply_viewport_scissor(void)
 {
     if (dirty & DIRTY_VIEWPORT) {
-        MTLViewport vp = { st_viewport.x, st_viewport.y, st_viewport.width, st_viewport.height,
+        double k = target_scale;
+        MTLViewport vp = { st_viewport.x * k, st_viewport.y * k, st_viewport.width * k, st_viewport.height * k,
                            st_viewport.min_z, st_viewport.max_z };
-        if (vp.width <= 0 || vp.height <= 0) { vp.width = target_width; vp.height = target_height; }
+        if (vp.width <= 0 || vp.height <= 0) { vp.width = target_width * k; vp.height = target_height * k; }
         [render setViewport:vp];
     }
     if (dirty & DIRTY_SCISSOR) {
@@ -1161,14 +1214,119 @@ static void apply_viewport_scissor(void)
         if (b > (int32_t)target_height) b = target_height;
         MTLScissorRect sr;
         if (r <= l || b <= t) { sr.x = 0; sr.y = 0; sr.width = 0; sr.height = 0; }
-        else { sr.x = l; sr.y = t; sr.width = r - l; sr.height = b - t; }
+        else { sr.x = l * target_scale; sr.y = t * target_scale; sr.width = (r - l) * target_scale; sr.height = (b - t) * target_scale; }
         [render setScissorRect:sr];
     }
     dirty &= ~(DIRTY_VIEWPORT | DIRTY_SCISSOR);
 }
 
+/* Whether the targets are one sprites are drawn into: a render target that
+ * is not the backbuffer or its size. */
+static int sprite_target(void)
+{
+    if (!sprite_upscaler) return 0;
+    texture_slot *ct = get_texture(target_color);
+    return ct && (ct->flags & ROMTL_TEX_RENDER_TARGET) && !(ct->flags & ROMTL_TEX_DISPLAY_SCALED);
+}
+
+static int sprite_upscalable(const texture_slot *t)
+{
+    return t && t->texture.textureType == MTLTextureType2D &&
+           !(t->flags & (ROMTL_TEX_RENDER_TARGET | ROMTL_TEX_DEPTH_STENCIL)) &&
+           !is_block_format(t->format) && !is_depth_format(t->format) &&
+           t->width * 2 <= 16384 && t->height * 2 <= 16384;
+}
+
+/*
+ * Makes t's upscaled copy from its current contents, on the upload command
+ * buffer, which the GPU runs before the frame's own: an analysis pass into a
+ * texture of choices, then the 2x draw. Always into new storage, since draws
+ * already encoded may hold the previous copy.
+ */
+static void upscale_sprite_texture(texture_slot *t)
+{
+    close_rt(1, 1);
+    end_upload_blit();
+    ensure_upload_cmdbuf();
+    uint32_t w = t->width, h = t->height;
+    int xbr = sprite_upscaler == SPRITES_XBR;
+    MTLTextureDescriptor *d = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatR16Uint
+                                                                                  width:w height:h mipmapped:NO];
+    d.storageMode = MTLStorageModePrivate;
+    d.usage = MTLTextureUsageRenderTarget | MTLTextureUsageShaderRead;
+    id<MTLTexture> choices = [device newTextureWithDescriptor:d];
+    MTLTextureDescriptor *ud = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatBGRA8Unorm
+                                                                                   width:w * 2 height:h * 2 mipmapped:NO];
+    ud.storageMode = MTLStorageModePrivate;
+    ud.usage = MTLTextureUsageRenderTarget | MTLTextureUsageShaderRead;
+    id<MTLTexture> up = [device newTextureWithDescriptor:ud];
+    pso_key key;
+    memset(&key, 0, sizeof(key));
+    key.kind = xbr ? 5 : 7;
+    key.color_format = MTLPixelFormatR16Uint;
+    key.depth_format = MTLPixelFormatInvalid;
+    key.write_mask = 0xf;
+    id<MTLRenderPipelineState> analyze = get_pso(&key);
+    key.kind = xbr ? 4 : 6;
+    key.color_format = MTLPixelFormatBGRA8Unorm;
+    id<MTLRenderPipelineState> draw = get_pso(&key);
+    if (!choices || !up || !analyze || !draw) {
+        [choices release];
+        [up release];
+        WARN_ONCE("sprite upscaling: could not make a %ux%u copy", w * 2, h * 2);
+        t->upscaled_version = t->content_version + 1; /* do not retry every draw */
+        [t->upscaled release];
+        t->upscaled = nil;
+        return;
+    }
+    float bc[8] = { -1, 1, 1, -1, 0, 0, 1, 1 };
+    MTLRenderPassDescriptor *rp = [MTLRenderPassDescriptor renderPassDescriptor];
+    rp.colorAttachments[0].texture = choices;
+    rp.colorAttachments[0].loadAction = MTLLoadActionDontCare;
+    rp.colorAttachments[0].storeAction = MTLStoreActionStore;
+    id<MTLRenderCommandEncoder> e = [upload_cmdbuf renderCommandEncoderWithDescriptor:rp];
+    [e setRenderPipelineState:analyze];
+    [e setVertexBytes:bc length:sizeof(bc) atIndex:0];
+    [e setFragmentTexture:t->sampled atIndex:0];
+    [e drawPrimitives:MTLPrimitiveTypeTriangleStrip vertexStart:0 vertexCount:4];
+    [e endEncoding];
+    rp.colorAttachments[0].texture = up;
+    e = [upload_cmdbuf renderCommandEncoderWithDescriptor:rp];
+    [e setRenderPipelineState:draw];
+    [e setVertexBytes:bc length:sizeof(bc) atIndex:0];
+    [e setFragmentTexture:t->sampled atIndex:0];
+    [e setFragmentTexture:choices atIndex:1];
+    [e drawPrimitives:MTLPrimitiveTypeTriangleStrip vertexStart:0 vertexCount:4];
+    [e endEncoding];
+    [choices release]; /* the command buffer holds it until it has run */
+    [t->upscaled release];
+    t->upscaled = up;
+    t->upscaled_version = t->content_version + 1;
+    mark_used_texture(t);
+    static int logged_first;
+    if (!logged_first++)
+        INFO("sprite upscaling: %s, first texture %ux%u", xbr ? "xBR" : "MMPX", w, h);
+    stats.sprite_upscales++;
+}
+
+/* Before a draw into a sprite target: brings the upscaled copies of the
+ * textures about to be bound up to date. Not for contents the frame's own
+ * command buffer wrote on the GPU, which the upload command buffer runs
+ * ahead of: those draw from the original this time. */
+static void prepare_sprite_textures(void)
+{
+    if (!(dirty & DIRTY_TEXTURES) || !sprite_target()) return;
+    for (uint32_t s = 0; s < 8; ++s) {
+        if (!(dirty_texture_mask & (1u << s))) continue;
+        texture_slot *t = get_texture(st_texture[s]);
+        if (sprite_upscalable(t) && t->upscaled_version != t->content_version + 1 && t->main_write != current_serial)
+            upscale_sprite_texture(t);
+    }
+}
+
 static int apply_draw_state(void)
 {
+    prepare_sprite_textures();
     if (!ensure_render()) return 0;
 
     if (dirty & DIRTY_PSO) {
@@ -1210,16 +1368,30 @@ static int apply_draw_state(void)
         [render setDepthBias:st_raster.depth_bias slopeScale:st_raster.slope_scale_bias clamp:0.0f];
     }
     apply_viewport_scissor();
-    if (dirty & DIRTY_XF) [render setVertexBytes:&st_xf length:sizeof(st_xf) atIndex:1];
+    if (dirty & DIRTY_XF) {
+        romtl_vs_transform xf = st_xf;
+        xf.target_scale = (float)target_scale;
+        [render setVertexBytes:&xf length:sizeof(xf) atIndex:1];
+        /* Whether the pixel stage snaps 1:1 texels follows the RHW flag. */
+        uint32_t sharp = (target_scale > 1 && (st_xf.flags & ROMTL_XF_RHW) && !sharp_texels_disabled) ? target_scale : 0;
+        if (sharp != bound_sharp_texels) { bound_sharp_texels = sharp; dirty |= DIRTY_PS; }
+    }
     if (dirty & DIRTY_FIXED) [render setVertexBytes:&st_fixed length:sizeof(st_fixed) atIndex:2];
     if (dirty & DIRTY_LIGHTS) [render setVertexBytes:&st_lights length:sizeof(st_lights) atIndex:3];
-    if (dirty & DIRTY_PS) [render setFragmentBytes:&st_ps length:sizeof(st_ps) atIndex:0];
+    if (dirty & DIRTY_PS) {
+        romtl_ps_constants ps = st_ps;
+        ps.sharp_texels = bound_sharp_texels;
+        [render setFragmentBytes:&ps length:sizeof(ps) atIndex:0];
+    }
     if (dirty & DIRTY_TEXTURES) {
+        int sprites = sprite_target();
         for (uint32_t s = 0; s < 8; ++s) {
             if (!(dirty_texture_mask & (1u << s))) continue;
             texture_slot *t = get_texture(st_texture[s]);
             if (t && t->texture.textureType != MTLTextureType2D) t = NULL; /* cube maps: not sampled */
-            [render setFragmentTexture:t ? t->sampled : dummy_texture atIndex:s];
+            id<MTLTexture> tex = t ? t->sampled : dummy_texture;
+            if (sprites && t && t->upscaled && t->upscaled_version == t->content_version + 1) tex = t->upscaled;
+            [render setFragmentTexture:tex atIndex:s];
             mark_used_texture(t);
         }
         dirty_texture_mask = 0;
@@ -1297,7 +1469,7 @@ static void cmd_create_texture(const romtl_cmd_create_texture *c)
 {
     textures = grow(textures, &texture_cap, c->id, sizeof(*textures));
     texture_slot *t = &textures[c->id];
-    if (t->texture) { [t->sampled release]; [t->texture release]; memset(t, 0, sizeof(*t)); }
+    if (t->texture) { [t->sampled release]; [t->texture release]; [t->upscaled release]; memset(t, 0, sizeof(*t)); }
 
     MTLPixelFormat pf = storage_format(c->format);
     if (pf == MTLPixelFormatInvalid) { WARN("texture %u: unsupported format %u", c->id, c->format); return; }
@@ -1305,8 +1477,19 @@ static void cmd_create_texture(const romtl_cmd_create_texture *c)
     MTLTextureDescriptor *d = [[MTLTextureDescriptor alloc] init];
     d.textureType = (c->flags & ROMTL_TEX_CUBE) ? MTLTextureTypeCube : MTLTextureType2D;
     d.pixelFormat = pf;
-    d.width = c->width ? c->width : 1;
-    d.height = c->height ? c->height : 1;
+    uint32_t scale = 1;
+    if (!(c->flags & ROMTL_TEX_CUBE)) {
+        if (c->flags & ROMTL_TEX_DISPLAY_SCALED) scale = render_scale;
+        /* With sprite upscaling, the targets sprites are drawn into too —
+         * every render target and depth buffer, so the ones the client pairs
+         * still match. */
+        else if (sprite_upscaler && (c->flags & (ROMTL_TEX_RENDER_TARGET | ROMTL_TEX_DEPTH_STENCIL))) scale = render_scale;
+    }
+    /* No bigger than Metal allows. The scale follows from the size alone, so
+     * a backbuffer and its depth buffer still come out at the same one. */
+    while (scale > 1 && ((c->width * scale) > 16384 || (c->height * scale) > 16384)) scale--;
+    d.width = (c->width ? c->width : 1) * scale;
+    d.height = (c->height ? c->height : 1) * scale;
     d.mipmapLevelCount = c->levels ? c->levels : 1;
     d.usage = MTLTextureUsageShaderRead;
     int swz;
@@ -1335,11 +1518,12 @@ static void cmd_create_texture(const romtl_cmd_create_texture *c)
     }
     t->format = c->format;
     t->flags = c->flags;
-    t->width = (uint32_t)t->texture.width;
-    t->height = (uint32_t)t->texture.height;
+    t->width = c->width ? c->width : 1;
+    t->height = c->height ? c->height : 1;
+    t->scale = scale;
     t->levels = (uint32_t)t->texture.mipmapLevelCount;
     t->last_used = 0;
-    DEBUG("texture %u: %ux%u fmt %u levels %u flags %x", c->id, t->width, t->height, c->format, t->levels, c->flags);
+    DEBUG("texture %u: %ux%u at %ux fmt %u levels %u flags %x", c->id, t->width, t->height, scale, c->format, t->levels, c->flags);
 }
 
 static void cmd_destroy_texture(uint32_t id)
@@ -1350,6 +1534,7 @@ static void cmd_destroy_texture(uint32_t id)
      * if the GPU has not got to it yet. */
     [t->sampled release];
     [t->texture release];
+    [t->upscaled release];
     memset(t, 0, sizeof(*t));
     for (int s = 0; s < 8; ++s) if (st_texture[s] == id) { st_texture[s] = 0; dirty |= DIRTY_TEXTURES; dirty_texture_mask |= 1u << s; }
     if (target_color == id) target_color = 0;
@@ -1429,11 +1614,68 @@ static void rebind_texture(uint32_t id)
         if (st_texture[s] == id) { dirty |= DIRTY_TEXTURES; dirty_texture_mask |= 1u << s; }
 }
 
+static void blit_quad(texture_slot *src, uint32_t src_level, const int32_t *sr, uint32_t dw, uint32_t dh,
+                      const int32_t *dr, int linear);
+static void with_temporary_target(texture_slot *dst, uint32_t level, uint32_t face, MTLLoadAction load,
+                                  MTLClearColor clear, void (^body)(uint32_t w, uint32_t h));
+
+/* A texture slot for a one-off texture of the client's pixels, to blit from or into. */
+static texture_slot temporary_slot(id<MTLTexture> tex)
+{
+    texture_slot t;
+    memset(&t, 0, sizeof(t));
+    t.texture = tex;
+    t.sampled = tex;
+    t.width = (uint32_t)tex.width;
+    t.height = (uint32_t)tex.height;
+    t.levels = 1;
+    t.scale = 1;
+    return t;
+}
+
+/* An upload into a target stored at render_scale (the client locking its
+ * backbuffer): the client's pixels go into a texture of their own and are
+ * drawn up into the rect they cover. */
+static void upload_scaled(texture_slot *t, const romtl_cmd_upload_texture *c, const uint8_t *src,
+                          uint32_t w, uint32_t h, int convert, uint32_t row_bytes)
+{
+    if (is_depth_format(t->format) || is_block_format(t->format)) {
+        WARN_ONCE("upload into a scaled depth or compressed surface is not supported");
+        return;
+    }
+    MTLTextureDescriptor *d = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:t->texture.pixelFormat
+                                                                                  width:w height:h mipmapped:NO];
+    d.storageMode = MTLStorageModeShared;
+    d.usage = MTLTextureUsageShaderRead;
+    id<MTLTexture> tmp = [device newTextureWithDescriptor:d];
+    if (!tmp) return;
+    if (convert) {
+        uint8_t *buf = malloc((size_t)row_bytes * h);
+        for (uint32_t y = 0; y < h; ++y)
+            convert_row_16(t->format, (const uint16_t *)(src + (size_t)y * c->pitch), buf + (size_t)y * row_bytes, w);
+        [tmp replaceRegion:MTLRegionMake2D(0, 0, w, h) mipmapLevel:0 withBytes:buf bytesPerRow:row_bytes];
+        free(buf);
+    } else {
+        [tmp replaceRegion:MTLRegionMake2D(0, 0, w, h) mipmapLevel:0 withBytes:src bytesPerRow:c->pitch];
+    }
+    /* The block runs before with_temporary_target returns, so pointers to these are fine. */
+    texture_slot from = temporary_slot(tmp), *fromp = &from;
+    int32_t sr[4] = { 0, 0, (int32_t)w, (int32_t)h }, *srp = sr;
+    int32_t dr[4] = { (int32_t)c->x, (int32_t)c->y, (int32_t)(c->x + w), (int32_t)(c->y + h) }, *drp = dr;
+    with_temporary_target(t, c->level, c->face, MTLLoadActionLoad, MTLClearColorMake(0, 0, 0, 0),
+                          ^(uint32_t tw, uint32_t th) { blit_quad(fromp, 0, srp, tw, th, drp, 0); });
+    [tmp release]; /* the command buffer holds it until it has run */
+    t->main_write = current_serial;
+    t->pending_gpu_write = current_serial;
+    stats.up_in_pass++;
+}
+
 static void cmd_upload_texture(const romtl_cmd_upload_texture *c)
 {
     texture_slot *t = get_texture(c->id);
     if (!t) { WARN("upload to unknown texture %u", c->id); return; }
     if (c->level >= t->levels) return;
+    t->content_version++;
     const uint8_t *src = (const uint8_t *)(c + 1);
     uint32_t lw = t->width >> c->level, lh = t->height >> c->level;
     if (!lw) lw = 1;
@@ -1454,6 +1696,7 @@ static void cmd_upload_texture(const romtl_cmd_upload_texture *c)
     }
     if (rows > c->rows) rows = c->rows;
     int convert = wire_bpp(t->format) != sbpp && !is_block_format(t->format);
+    if (t->scale > 1) { upload_scaled(t, c, src, w, rows < h ? rows : h, convert, row_bytes); return; }
 
     MTLRegion region = MTLRegionMake2D(c->x, c->y, w, h);
     stats.uploads_bytes += (uint64_t)row_bytes * rows;
@@ -1548,6 +1791,7 @@ static void cmd_generate_mips(uint32_t id)
 {
     texture_slot *t = get_texture(id);
     if (!t || t->levels < 2 || is_block_format(t->format)) return;
+    t->content_version++;
     [ensure_blit() generateMipmapsForTexture:t->texture];
     mark_used_texture(t);
     t->main_write = current_serial;
@@ -1631,7 +1875,7 @@ static void describe_target(char *out, size_t n, uint32_t id)
     texture_slot *t = get_texture(id);
     if (!id) snprintf(out, n, "none");
     else if (!t) snprintf(out, n, "#%u(gone)", id);
-    else snprintf(out, n, "#%u %ux%u fmt%u%s", id, t->width, t->height, t->format,
+    else snprintf(out, n, "#%u %ux%u%s fmt%u%s", id, t->width, t->height, t->scale > 1 ? " scaled" : "", t->format,
                   (t->flags & ROMTL_TEX_DEPTH_STENCIL) ? " depth" : "");
 }
 
@@ -1661,6 +1905,7 @@ static void cmd_set_targets(const romtl_cmd_set_targets *c)
         target_depth_format = parked.depth_format;
         target_width = parked.width;
         target_height = parked.height;
+        target_scale = parked.scale;
         depth_detached = parked.depth_detached;
         render = parked.encoder;
         encoder_has_draws = parked.has_draws;
@@ -1687,6 +1932,7 @@ static void cmd_set_targets(const romtl_cmd_set_targets *c)
             parked.depth_format = target_depth_format;
             parked.width = target_width;
             parked.height = target_height;
+            parked.scale = target_scale;
             parked.depth_detached = depth_detached;
             parked.has_draws = encoder_has_draws;
             parked.depth_id_attached = render_depth_id;
@@ -1712,11 +1958,14 @@ retarget:
     target_depth_format = dt ? dt->texture.pixelFormat : MTLPixelFormatInvalid;
     target_width = ct ? ct->width : (dt ? dt->width : 0);
     target_height = ct ? ct->height : (dt ? dt->height : 0);
-    if (ct && dt && (dt->width < ct->width || dt->height < ct->height)) {
+    target_scale = ct ? ct->scale : (dt ? dt->scale : 1);
+    if (ct && dt && (dt->width * dt->scale < ct->width * ct->scale || dt->height * dt->scale < ct->height * ct->scale ||
+                     dt->scale != ct->scale)) {
         /* D3D9 allows a depth buffer larger than the target, which Metal
-         * handles through renderTargetWidth; a smaller one it does not. */
-        WARN_ONCE("depth buffer %ux%u smaller than render target %ux%u; drawing without depth",
-                  dt->width, dt->height, ct->width, ct->height);
+         * handles through renderTargetWidth; a smaller one it does not. Nor
+         * one drawn at another scale, whose pixels would not line up. */
+        WARN_ONCE("depth buffer %ux%u at %ux unusable with render target %ux%u at %ux; drawing without depth",
+                  dt->width, dt->height, dt->scale, ct->width, ct->height, ct->scale);
         target_depth = 0;
         target_depth_format = MTLPixelFormatInvalid;
     }
@@ -1757,9 +2006,9 @@ static void clear_quad(uint32_t flags, uint32_t color, float depth, uint32_t ste
     [render setCullMode:MTLCullModeNone];
     [render setTriangleFillMode:MTLTriangleFillModeFill];
     [render setDepthBias:0 slopeScale:0 clamp:0];
-    MTLViewport vp = { 0, 0, target_width, target_height, 0, 1 };
+    MTLViewport vp = { 0, 0, target_width * target_scale, target_height * target_scale, 0, 1 };
     [render setViewport:vp];
-    MTLScissorRect sr = { 0, 0, target_width, target_height };
+    MTLScissorRect sr = { 0, 0, target_width * target_scale, target_height * target_scale };
     [render setScissorRect:sr];
 
     struct { float dst_ndc[4]; float color[4]; float depth; float pad[3]; } cc;
@@ -1926,13 +2175,14 @@ static void cmd_draw_indexed_up(const romtl_cmd_draw_indexed_up *c)
     draw_indexed(c->primitive, mp, i.buffer, i.offset, c->index_size, i.cpu, c->index_count, -(int32_t)c->min_index);
 }
 
-/* Draws src's rect into whatever pass is open on dst's rect. */
+/* Draws src's rect into whatever pass is open on dst's rect. `linear`: 0
+ * nearest, 1 bilinear, 2 present_sharp_fs (an area average when shrinking). */
 static void blit_quad(texture_slot *src, uint32_t src_level, const int32_t *sr, uint32_t dw, uint32_t dh,
                       const int32_t *dr, int linear)
 {
     pso_key key;
     memset(&key, 0, sizeof(key));
-    key.kind = 2;
+    key.kind = linear == 2 ? 3 : 2;
     key.color_format = target_color_format;
     key.depth_format = target_depth_format;
     key.write_mask = 0xf;
@@ -1946,9 +2196,9 @@ static void blit_quad(texture_slot *src, uint32_t src_level, const int32_t *sr, 
     [render setDepthStencilState:get_dss(&ds, hd, has_stencil(target_depth_format))];
     [render setCullMode:MTLCullModeNone];
     [render setTriangleFillMode:MTLTriangleFillModeFill];
-    MTLViewport vp = { 0, 0, dw, dh, 0, 1 };
+    MTLViewport vp = { 0, 0, dw * target_scale, dh * target_scale, 0, 1 };
     [render setViewport:vp];
-    MTLScissorRect sc = { 0, 0, dw, dh };
+    MTLScissorRect sc = { 0, 0, dw * target_scale, dh * target_scale };
     [render setScissorRect:sc];
     uint32_t sw = src->width >> src_level, sh = src->height >> src_level;
     if (!sw) sw = 1;
@@ -1994,7 +2244,7 @@ static void with_temporary_target(texture_slot *dst, uint32_t level, uint32_t fa
     rp.colorAttachments[0].storeAction = MTLStoreActionStore;
     uint32_t saved_color = target_color, saved_depth = target_depth;
     MTLPixelFormat saved_cf = target_color_format, saved_df = target_depth_format;
-    uint32_t saved_w = target_width, saved_h = target_height;
+    uint32_t saved_w = target_width, saved_h = target_height, saved_scale = target_scale;
     uint32_t w = dst->width >> level, h = dst->height >> level;
     if (!w) w = 1;
     if (!h) h = 1;
@@ -2004,6 +2254,7 @@ static void with_temporary_target(texture_slot *dst, uint32_t level, uint32_t fa
     target_depth_format = MTLPixelFormatInvalid;
     target_width = w;
     target_height = h;
+    target_scale = dst->scale;
     body(w, h);
     /* Its own pass, not the client's: not a break worth counting. */
     [render endEncoding];
@@ -2012,7 +2263,7 @@ static void with_temporary_target(texture_slot *dst, uint32_t level, uint32_t fa
     mark_used_texture(dst);
     target_color = saved_color; target_depth = saved_depth;
     target_color_format = saved_cf; target_depth_format = saved_df;
-    target_width = saved_w; target_height = saved_h;
+    target_width = saved_w; target_height = saved_h; target_scale = saved_scale;
     dirty = DIRTY_ALL;
 }
 
@@ -2027,12 +2278,14 @@ static void cmd_stretch_rect(const romtl_cmd_stretch_rect *c)
     int32_t sw = c->src_rect[2] - c->src_rect[0], sh = c->src_rect[3] - c->src_rect[1];
     int32_t dw = c->dst_rect[2] - c->dst_rect[0], dh = c->dst_rect[3] - c->dst_rect[1];
     if (sw <= 0 || sh <= 0 || dw <= 0 || dh <= 0) return;
-    if (sw == dw && sh == dh && src->texture.pixelFormat == dst->texture.pixelFormat) {
+    dst->content_version++;
+    if (sw == dw && sh == dh && src->scale == dst->scale && src->texture.pixelFormat == dst->texture.pixelFormat) {
         id<MTLBlitCommandEncoder> b = ensure_blit();
+        uint32_t k = src->scale;
         [b copyFromTexture:src->texture sourceSlice:c->src_face sourceLevel:c->src_level
-              sourceOrigin:MTLOriginMake(c->src_rect[0], c->src_rect[1], 0) sourceSize:MTLSizeMake(sw, sh, 1)
+              sourceOrigin:MTLOriginMake(c->src_rect[0] * k, c->src_rect[1] * k, 0) sourceSize:MTLSizeMake(sw * k, sh * k, 1)
                  toTexture:dst->texture destinationSlice:c->dst_face destinationLevel:c->dst_level
-         destinationOrigin:MTLOriginMake(c->dst_rect[0], c->dst_rect[1], 0)];
+         destinationOrigin:MTLOriginMake(c->dst_rect[0] * k, c->dst_rect[1] * k, 0)];
         mark_used_texture(src);
         mark_used_texture(dst);
         return;
@@ -2052,6 +2305,7 @@ static void cmd_color_fill(const romtl_cmd_color_fill *c)
     texture_slot *dst = get_texture(c->id);
     if (!dst) return;
     uint32_t col = c->color;
+    dst->content_version++;
     if (!(dst->texture.usage & MTLTextureUsageRenderTarget)) {
         WARN_ONCE("ColorFill on a texture that cannot be rendered to");
         return;
@@ -2111,6 +2365,7 @@ static void detach_window(uint32_t id)
     struct macdrv_functions_t *m = macdrv();
     if (m && s->metal_view) m->macdrv_view_release_metal_view(s->metal_view);
     [s->layer release];
+    [s->xbr_corners release];
     memset(s, 0, sizeof(*s));
 }
 
@@ -2163,6 +2418,11 @@ static void report_stats(void)
             stats.uploads_bytes / f / 1024.0, stats.ring_bytes / f / 1024.0, stats.submits / f,
             stats.up_direct / f, stats.up_rename_whole / f, stats.up_rename_copy / f, stats.up_in_pass / f, stats.up_new_textures / f,
             pso_count, ring_count);
+    if (sprite_upscaler)
+        fprintf(stderr, "rometal:   sprite textures upscaled: %.1f per frame\n", stats.sprite_upscales / f);
+    if (scene_aa)
+        fprintf(stderr, "rometal:   scene FXAA applied in %.0f%% of frames\n",
+                stats.aa_frames ? 100.0 * stats.aa_applied / stats.aa_frames : 0.0);
     {
         /* Where a frame's CPU time goes: the frame interval is all of it;
          * rometal.so's share is the submits, less what it spent blocked on a
@@ -2210,6 +2470,42 @@ static void report_stats(void)
     stats.last_report = t;
 }
 
+/* An upscaler's first pass: every backbuffer pixel's decisions made once,
+ * into the swapchain's 16-bit texture, ahead of the present that draws them.
+ * `kind` is the analysis pipeline. */
+static int xbr_corners_pass(swapchain_slot *s, texture_slot *bb, uint32_t pw, uint32_t ph, uint32_t kind)
+{
+    if (!s->xbr_corners || s->xbr_corners.width != pw || s->xbr_corners.height != ph) {
+        [s->xbr_corners release];
+        MTLTextureDescriptor *d = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatR16Uint
+                                                                                      width:pw height:ph mipmapped:NO];
+        d.storageMode = MTLStorageModePrivate;
+        d.usage = MTLTextureUsageRenderTarget | MTLTextureUsageShaderRead;
+        s->xbr_corners = [device newTextureWithDescriptor:d];
+        if (!s->xbr_corners) return 0;
+    }
+    pso_key key;
+    memset(&key, 0, sizeof(key));
+    key.kind = kind;
+    key.color_format = MTLPixelFormatR16Uint;
+    key.depth_format = MTLPixelFormatInvalid;
+    key.write_mask = 0xf;
+    id<MTLRenderPipelineState> pso = get_pso(&key);
+    if (!pso) return 0;
+    MTLRenderPassDescriptor *rp = [MTLRenderPassDescriptor renderPassDescriptor];
+    rp.colorAttachments[0].texture = s->xbr_corners;
+    rp.colorAttachments[0].loadAction = MTLLoadActionDontCare;
+    rp.colorAttachments[0].storeAction = MTLStoreActionStore;
+    id<MTLRenderCommandEncoder> e = [cmdbuf renderCommandEncoderWithDescriptor:rp];
+    [e setRenderPipelineState:pso];
+    float bc[8] = { -1, 1, 1, -1, 0, 0, 1, 1 };
+    [e setVertexBytes:bc length:sizeof(bc) atIndex:0];
+    [e setFragmentTexture:bb->sampled atIndex:0];
+    [e drawPrimitives:MTLPrimitiveTypeTriangleStrip vertexStart:0 vertexCount:4];
+    [e endEncoding];
+    return 1;
+}
+
 static void cmd_present(const romtl_cmd_present *c)
 {
     texture_slot *bb = get_texture(c->backbuffer_id);
@@ -2223,8 +2519,11 @@ static void cmd_present(const romtl_cmd_present *c)
         // number of points per backbuffer pixel (fullscreen, and a window
         // the client sized to its backbuffer) is a whole number of screen
         // pixels too, so nearest keeps the client's pixels sharp where
-        // bilinear blurs them. A window dragged to an odd size keeps
-        // bilinear, where nearest would make the pixels uneven.
+        // bilinear blurs them. Any other scale (a window dragged to an odd
+        // size, a display at a "looks like" resolution) is drawn at the
+        // screen's pixel size too, with present_sharp_fs: flat pixels that
+        // blend only along their seams, where nearest would make them uneven
+        // and the compositor's bilinear would blur them all.
         //
         // Nearest is done here, not left to the layer's filter: once the
         // window covers the screen in the game's mode, macOS may hand the
@@ -2237,17 +2536,24 @@ static void cmd_present(const romtl_cmd_present *c)
         double scale = window ? [window backingScaleFactor] : s->layer.contentsScale;
         if (scale < 1) scale = 1;
         if (view.width != s->view_w || view.height != s->view_h || scale != s->pixel_scale || s->nearest < 0 ||
-            (s->nearest == 0 && (s->width != bb->width || s->height != bb->height))) {
+            s->bb_w != bb->width || s->bb_h != bb->height) {
             double sx = view.width / bb->width, sy = view.height / bb->height;
             int nearest = sx >= 1 && sy >= 1 && fabs(sx - round(sx)) < 0.01 && fabs(sy - round(sy)) < 0.01;
             uint32_t dw = bb->width, dh = bb->height;
             if (nearest) {
                 dw = (uint32_t)(bb->width * round(sx) * scale + 0.5);
                 dh = (uint32_t)(bb->height * round(sy) * scale + 0.5);
+            } else if (!sharp_disabled && view.width >= 1 && view.height >= 1) {
+                dw = (uint32_t)(view.width * scale + 0.5);
+                dh = (uint32_t)(view.height * scale + 0.5);
             }
             if (nearest != s->nearest || dw != s->width || dh != s->height)
-                INFO("swapchain %u: %s scaling (%gx%g points at %gx for %ux%u; drawable %ux%u)", c->swapchain_id,
-                     nearest ? "nearest" : "bilinear", view.width, view.height, scale, bb->width, bb->height, dw, dh);
+                INFO("swapchain %u: %s scaling (%gx%g points at %gx for %ux%u drawn at %ux; drawable %ux%u)", c->swapchain_id,
+                     dw < bb->width * bb->scale || dh < bb->height * bb->scale ? "averaged-down" :
+                     upscaler != UPSCALE_NEAREST && dw > bb->width * bb->scale && dh > bb->height * bb->scale ?
+                         (upscaler == UPSCALE_XBR ? "xBR" : upscaler == UPSCALE_MMPX ? "MMPX" : "Scale2x") :
+                     nearest ? "nearest" : sharp_disabled ? "bilinear" : "sharp bilinear",
+                     view.width, view.height, scale, bb->width, bb->height, bb->scale, dw, dh);
             s->layer.magnificationFilter = nearest ? kCAFilterNearest : kCAFilterLinear;
             if (dw != s->width || dh != s->height) {
                 s->layer.drawableSize = CGSizeMake(dw, dh);
@@ -2258,6 +2564,8 @@ static void cmd_present(const romtl_cmd_present *c)
             s->pixel_scale = scale;
             s->view_w = view.width;
             s->view_h = view.height;
+            s->bb_w = bb->width;
+            s->bb_h = bb->height;
         }
         int sync = c->sync_interval != 0;
         if (sync != s->sync) {
@@ -2269,6 +2577,18 @@ static void cmd_present(const romtl_cmd_present *c)
         if (stats_enabled) stats.wait_seconds += now_seconds() - w0;
         if (drawable) {
             ensure_cmdbuf();
+            /* A drawable a whole number of times the backbuffer's storage is
+             * a nearest copy; anything else, smaller (a backbuffer drawn at
+             * more than the screen shows) or a fractional scale, is sharp
+             * bilinear, which below 1x is plain bilinear. Growing, xBR when
+             * asked for. */
+            uint32_t pw = bb->width * bb->scale, ph = bb->height * bb->scale;
+            int whole = s->width >= pw && s->height >= ph && s->width % pw == 0 && s->height % ph == 0;
+            int shrinking = s->width < pw || s->height < ph;
+            int growing = s->width > pw && s->height > ph;
+            uint32_t analysis = upscaler == UPSCALE_XBR ? 5 : upscaler == UPSCALE_MMPX ? 7 : upscaler == UPSCALE_SCALE2X ? 8 : 0;
+            int xbr = analysis && growing && xbr_corners_pass(s, bb, pw, ph, analysis);
+            int sharp = !xbr && !whole && (!sharp_disabled || shrinking);
             MTLRenderPassDescriptor *rp = [MTLRenderPassDescriptor renderPassDescriptor];
             rp.colorAttachments[0].texture = drawable.texture;
             rp.colorAttachments[0].loadAction = MTLLoadActionDontCare;
@@ -2276,7 +2596,7 @@ static void cmd_present(const romtl_cmd_present *c)
             id<MTLRenderCommandEncoder> e = [cmdbuf renderCommandEncoderWithDescriptor:rp];
             pso_key key;
             memset(&key, 0, sizeof(key));
-            key.kind = 2;
+            key.kind = xbr ? (upscaler == UPSCALE_XBR ? 4 : 6) : sharp ? 3 : 2;
             key.color_format = MTLPixelFormatBGRA8Unorm;
             key.depth_format = MTLPixelFormatInvalid;
             key.write_mask = 0xf;
@@ -2286,7 +2606,8 @@ static void cmd_present(const romtl_cmd_present *c)
                 float bc[8] = { -1, 1, 1, -1, 0, 0, 1, 1 };
                 [e setVertexBytes:bc length:sizeof(bc) atIndex:0];
                 [e setFragmentTexture:bb->sampled atIndex:0];
-                [e setFragmentSamplerState:blit_sampler_nearest atIndex:0];
+                if (xbr) [e setFragmentTexture:s->xbr_corners atIndex:1];
+                [e setFragmentSamplerState:whole ? blit_sampler_nearest : blit_sampler_linear atIndex:0];
                 [e drawPrimitives:MTLPrimitiveTypeTriangleStrip vertexStart:0 vertexCount:4];
             }
             [e endEncoding];
@@ -2302,9 +2623,120 @@ static void cmd_present(const romtl_cmd_present *c)
 
 /* ---- the stream ------------------------------------------------------------------- */
 
+/* ---- scene anti-aliasing ---------------------------------------------------------
+ *
+ * FXAA blurs text, so it is not run on the finished frame. The client draws
+ * its world first — ground, models, characters, effects, depth-tested — and
+ * its interface over it, without the depth test. The whole frame is in the
+ * stream before it is executed, so the end of the world can be found: the
+ * last draw into the backbuffer being presented with the depth test on. Once
+ * that has executed, the backbuffer goes through FXAA into fresh storage,
+ * and everything after it — the interface — is drawn onto that, untouched.
+ * A frame split across streams by an early submit is only seen from its
+ * last one; ROMETAL_STATS says how often AA found its point.
+ */
+static const uint8_t *aa_after;   /* apply once this command has executed */
+static uint32_t aa_target;        /* the backbuffer it applies to */
+
+static void find_aa_point(const uint8_t *from, const uint8_t *end)
+{
+    aa_after = NULL;
+    if (!from) return;
+    /* Which backbuffer this frame presents. */
+    uint32_t bb = 0;
+    const uint8_t *present = NULL;
+    for (const uint8_t *p = from; p + sizeof(romtl_cmd) <= end;) {
+        const romtl_cmd *h = (const romtl_cmd *)p;
+        if (h->size < sizeof(romtl_cmd) || p + h->size > end) return;
+        if (h->op == ROMTL_OP_PRESENT) { bb = ((const romtl_cmd_present *)h)->backbuffer_id; present = p; break; }
+        p += h->size;
+    }
+    if (!present || !bb) return;
+    /* The last depth-tested draw into it, from the state in force now. */
+    uint32_t color = target_color, depth = depth_detached ? 0 : target_depth;
+    int z = st_ds.depth_enable != 0;
+    for (const uint8_t *p = from; p < present;) {
+        const romtl_cmd *h = (const romtl_cmd *)p;
+        switch (h->op) {
+        case ROMTL_OP_SET_TARGETS: {
+            const romtl_cmd_set_targets *c = (const void *)h;
+            color = c->color_id;
+            depth = c->depth_id;
+            break;
+        }
+        case ROMTL_OP_SET_DEPTH_STENCIL: z = ((const romtl_cmd_set_depth_stencil *)h)->depth_enable != 0; break;
+        case ROMTL_OP_DRAW: case ROMTL_OP_DRAW_INDEXED: case ROMTL_OP_DRAW_UP: case ROMTL_OP_DRAW_INDEXED_UP:
+            if (z && depth && color == bb) aa_after = p;
+            break;
+        default:
+            break;
+        }
+        p += h->size;
+    }
+    aa_target = bb;
+}
+
+static void apply_scene_aa(void)
+{
+    texture_slot *t = get_texture(aa_target);
+    if (!t || !(t->flags & ROMTL_TEX_RENDER_TARGET) || t->texture.textureType != MTLTextureType2D) return;
+    pso_key key;
+    memset(&key, 0, sizeof(key));
+    key.kind = 9;
+    key.color_format = t->texture.pixelFormat;
+    key.depth_format = MTLPixelFormatInvalid;
+    key.write_mask = 0xf;
+    id<MTLRenderPipelineState> pso = get_pso(&key);
+    if (!pso) return;
+    if (pending_clear) ensure_render();
+    end_render_for(BREAK_TEMP_TARGET);
+    end_blit();
+    ensure_cmdbuf();
+    id<MTLTexture> fresh = texture_like(t);
+    if (!fresh) return;
+    MTLRenderPassDescriptor *rp = [MTLRenderPassDescriptor renderPassDescriptor];
+    rp.colorAttachments[0].texture = fresh;
+    rp.colorAttachments[0].loadAction = MTLLoadActionDontCare;
+    rp.colorAttachments[0].storeAction = MTLStoreActionStore;
+    id<MTLRenderCommandEncoder> e = [cmdbuf renderCommandEncoderWithDescriptor:rp];
+    [e setRenderPipelineState:pso];
+    float bc[8] = { -1, 1, 1, -1, 0, 0, 1, 1 };
+    [e setVertexBytes:bc length:sizeof(bc) atIndex:0];
+    [e setFragmentTexture:t->sampled atIndex:0];
+    [e setFragmentSamplerState:blit_sampler_linear atIndex:0];
+    [e drawPrimitives:MTLPrimitiveTypeTriangleStrip vertexStart:0 vertexCount:4];
+    [e endEncoding];
+    /* The backbuffer is the new storage from here on; draws already encoded
+     * keep the old, which the pool takes back once they have run. */
+    id<MTLTexture> old = t->texture;
+    uint64_t busy_until = t->last_used > current_serial ? t->last_used : current_serial;
+    if (t->sampled != old) {
+        int swz;
+        MTLTextureSwizzleChannels sw = swizzle_for(t->format, &swz);
+        [t->sampled release];
+        t->sampled = [fresh newTextureViewWithPixelFormat:fresh.pixelFormat textureType:fresh.textureType
+                      levels:NSMakeRange(0, fresh.mipmapLevelCount) slices:NSMakeRange(0, 1) swizzle:sw];
+    } else {
+        [t->sampled release]; /* the second reference to old */
+        t->sampled = [fresh retain];
+    }
+    t->texture = fresh;
+    retire_texture(t, old, busy_until);
+    rebind_texture(aa_target);
+    mark_used_texture(t);
+    t->content_version++;
+    t->main_write = current_serial;
+    t->pending_gpu_write = current_serial;
+    dirty = DIRTY_ALL;
+    static int logged_first;
+    if (!logged_first++) INFO("scene FXAA: applied to backbuffer %u before the interface", aa_target);
+    stats.aa_applied++;
+}
+
 static uint32_t execute_stream(const uint8_t *data, uint32_t size)
 {
     const uint8_t *p = data, *end = data + size;
+    if (scene_aa) find_aa_point(data, end);
     while (p + sizeof(romtl_cmd) <= end) {
         const romtl_cmd *h = (const romtl_cmd *)p;
         if (h->size < sizeof(romtl_cmd) || p + h->size > end || (h->size & 3)) {
@@ -2360,15 +2792,20 @@ static uint32_t execute_stream(const uint8_t *data, uint32_t size)
         case ROMTL_OP_DRAW_INDEXED_UP: cmd_draw_indexed_up((const void *)h); break;
         case ROMTL_OP_STRETCH_RECT: cmd_stretch_rect((const void *)h); break;
         case ROMTL_OP_COLOR_FILL: cmd_color_fill((const void *)h); break;
-        case ROMTL_OP_PRESENT: cmd_present((const void *)h); break;
+        case ROMTL_OP_PRESENT:
+            cmd_present((const void *)h);
+            if (scene_aa) { stats.aa_frames++; find_aa_point(stream_next, end); }
+            break;
         case ROMTL_OP_DETACH_WINDOW: end_encoders(); detach_window(((const romtl_cmd_id *)h)->id); break;
         default:
             WARN("unknown command %u", h->op);
             break;
         }
+        if ((const uint8_t *)h == aa_after) { aa_after = NULL; apply_scene_aa(); }
         p += h->size;
     }
     stream_next = stream_end = NULL;
+    aa_after = NULL;
     return ROMTL_OK;
 }
 
@@ -2384,6 +2821,27 @@ static NTSTATUS_T call_init(void *args)
         stats_enabled = st && *st && *st != '0';
         const char *nr = getenv("ROMETAL_NO_RENAME");
         rename_disabled = nr && *nr && *nr != '0';
+        const char *sh = getenv("ROMETAL_SHARP");
+        sharp_disabled = sh && *sh == '0';
+        const char *up = getenv("ROMETAL_UPSCALER");
+        if (up && !strcasecmp(up, "xbr")) upscaler = UPSCALE_XBR;
+        else if (up && !strcasecmp(up, "mmpx")) upscaler = UPSCALE_MMPX;
+        else if (up && !strcasecmp(up, "scale2x")) upscaler = UPSCALE_SCALE2X;
+        const char *sp = getenv("ROMETAL_SPRITES");
+        const char *aa = getenv("ROMETAL_AA");
+        scene_aa = aa && !strcasecmp(aa, "fxaa");
+        if (sp && !strcasecmp(sp, "mmpx")) sprite_upscaler = SPRITES_MMPX;
+        else if (sp && !strcasecmp(sp, "xbr")) sprite_upscaler = SPRITES_XBR;
+        const char *rs = getenv("ROMETAL_RENDER_SCALE");
+        if (rs && atoi(rs) >= 1) render_scale = atoi(rs) > 4 ? 4 : (uint32_t)atoi(rs);
+        /* Upscaled sprites need a target with the pixels to show them: at 1x
+         * there is none, and sprite upscaling is off. */
+        if (sprite_upscaler && render_scale < 2) {
+            INFO("sprite upscaling needs ROMETAL_RENDER_SCALE of 2 or more; off at 1x");
+            sprite_upscaler = SPRITES_OFF;
+        }
+        const char *st2 = getenv("ROMETAL_SHARP_TEXELS");
+        sharp_texels_disabled = st2 && *st2 == '0';
         const char *sy = getenv("ROMETAL_SYNC");
         sync_mode = sy && *sy && *sy != '0';
         const char *rv = getenv("ROMETAL_RT_VERSIONS");
@@ -2415,6 +2873,13 @@ static NTSTATUS_T call_init(void *args)
             fn_blit_fs = [library newFunctionWithName:@"blit_fs"];
             fn_clear_vs = [library newFunctionWithName:@"clear_vs"];
             fn_clear_fs = [library newFunctionWithName:@"clear_fs"];
+            fn_present_sharp_fs = [library newFunctionWithName:@"present_sharp_fs"];
+            fn_present_xbr_fs = [library newFunctionWithName:@"present_xbr_fs"];
+            fn_xbr_analyze_fs = [library newFunctionWithName:@"xbr_analyze_fs"];
+            fn_present_subpixel_fs = [library newFunctionWithName:@"present_subpixel_fs"];
+            fn_mmpx_analyze_fs = [library newFunctionWithName:@"mmpx_analyze_fs"];
+            fn_scale2x_analyze_fs = [library newFunctionWithName:@"scale2x_analyze_fs"];
+            fn_fxaa_fs = [library newFunctionWithName:@"fxaa_fs"];
 
             MTLTextureDescriptor *d = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatBGRA8Unorm
                                                                                          width:1 height:1 mipmapped:NO];
@@ -2620,11 +3085,32 @@ static NTSTATUS_T call_readback(void *args)
         else { row = w * bpp; rows = h; }
 
         if (pending_clear) ensure_render();
+        id<MTLTexture> from = t->texture;
+        uint32_t fx = p->x, fy = p->y, face = p->face, level = p->level;
+        id<MTLTexture> down = nil;
+        if (t->scale > 1) {
+            /* Stored at render_scale: bring the rect down to the client's
+             * pixels first, averaging the block each one became. */
+            MTLTextureDescriptor *d = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:t->texture.pixelFormat
+                                                                                          width:w height:h mipmapped:NO];
+            d.storageMode = MTLStorageModePrivate;
+            d.usage = MTLTextureUsageRenderTarget | MTLTextureUsageShaderRead;
+            down = [device newTextureWithDescriptor:d];
+            if (!down) return 0;
+            texture_slot into = temporary_slot(down);
+            int32_t sr[4] = { (int32_t)p->x, (int32_t)p->y, (int32_t)(p->x + w), (int32_t)(p->y + h) }, *srp = sr;
+            int32_t dr[4] = { 0, 0, (int32_t)w, (int32_t)h }, *drp = dr;
+            with_temporary_target(&into, 0, 0, MTLLoadActionDontCare, MTLClearColorMake(0, 0, 0, 0),
+                                  ^(uint32_t tw, uint32_t th) { blit_quad(t, p->level, srp, tw, th, drp, 2); });
+            from = down;
+            fx = fy = face = level = 0;
+        }
         id<MTLBuffer> staging = [device newBufferWithLength:(NSUInteger)row * rows options:MTLResourceStorageModeShared];
         id<MTLBlitCommandEncoder> b = ensure_blit();
-        [b copyFromTexture:t->texture sourceSlice:p->face sourceLevel:p->level
-              sourceOrigin:MTLOriginMake(p->x, p->y, 0) sourceSize:MTLSizeMake(w, h, 1)
+        [b copyFromTexture:from sourceSlice:face sourceLevel:level
+              sourceOrigin:MTLOriginMake(fx, fy, 0) sourceSize:MTLSizeMake(w, h, 1)
                   toBuffer:staging destinationOffset:0 destinationBytesPerRow:row destinationBytesPerImage:(NSUInteger)row * rows];
+        [down release];
         commit(1);
         uint8_t *dst = GUEST_PTR(p->dst);
         const uint8_t *src = [staging contents];

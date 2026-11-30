@@ -447,6 +447,32 @@ int main(int argc, char **argv)
             rtSurf->Release(); rtt->Release(); rtDepth->Release(); mainDepth->Release(); mainRT->Release();
         }
 
+        // 22. A texture drawn into a render target, magnified and blended, and
+        // that drawn onto the backbuffer: how the client draws sprites. With
+        // ROMETAL_SPRITES the texture is drawn from an upscaled copy, which
+        // must keep each texel's middle its own colour and its transparency.
+        {
+            IDirect3DTexture9 *rtt = nullptr;
+            IDirect3DSurface9 *rtSurf = nullptr, *mainRT = nullptr, *mainDepth = nullptr;
+            d->CreateTexture(32, 32, 1, D3DUSAGE_RENDERTARGET, D3DFMT_A8R8G8B8, D3DPOOL_DEFAULT, &rtt, nullptr);
+            rtt->GetSurfaceLevel(0, &rtSurf);
+            d->GetRenderTarget(0, &mainRT);
+            d->GetDepthStencilSurface(&mainDepth);
+            d->SetRenderTarget(0, rtSurf);
+            d->SetDepthStencilSurface(nullptr);
+            d->Clear(0, nullptr, D3DCLEAR_TARGET, 0xff0000ff, 1.0f, 0);
+            d->SetRenderState(D3DRS_ALPHABLENDENABLE, TRUE);
+            d->SetTexture(0, tex8888);
+            TexQuad(d, 0, 0, 32, 32);                                   // 16x16 per texel
+            d->SetRenderState(D3DRS_ALPHABLENDENABLE, FALSE);
+            d->SetRenderTarget(0, mainRT);
+            d->SetDepthStencilSurface(mainDepth);
+            d->SetTexture(0, rtt);
+            TexQuad(d, 168, 208, 200, 240);
+            d->SetTexture(0, nullptr);
+            rtSurf->Release(); rtt->Release(); mainRT->Release(); mainDepth->Release();
+        }
+
         // 15. Clear of a rect, after drawing.
         D3DRECT cr = { 168, 128, 200, 160 };
         d->Clear(1, &cr, D3DCLEAR_TARGET, 0xffffff00, 1.0f, 0);
@@ -515,6 +541,10 @@ int main(int argc, char **argv)
             Expect("render target use 4 keeps use 3's left", 136, 224, 0xff00ff);
             Expect("render target use 4 draws its right", 152, 224, WHITE);
             Expect("render target depth kept when not cleared", 232, 224, RED);
+            Expect("texture into a render target: texel 0,0", 176, 216, RED);
+            Expect("texture into a render target: texel 1,0", 192, 216, GREEN);
+            Expect("texture into a render target: texel 0,1", 176, 232, YELLOW);
+            Expect("texture into a render target: transparent texel", 192, 232, BLUE);
             sys->UnlockRect();
             sys->Release();
         }

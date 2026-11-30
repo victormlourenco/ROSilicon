@@ -226,6 +226,9 @@ public:
     IdAllocator &TextureIds() { return m_textureIds; }
     IdAllocator &BufferIds() { return m_bufferIds; }
     IdAllocator &SwapchainIds() { return m_swapchainIds; }
+    // ROMTL_TEX_DISPLAY_SCALED for a render target or depth buffer the
+    // implicit backbuffer's size, 0 for anything else.
+    uint32_t DisplayScaledFlag(UINT w, UINT h, DWORD usage) const;
     void Lock() { if (m_multithreaded) EnterCriticalSection(&m_cs); }
     void Unlock() { if (m_multithreaded) LeaveCriticalSection(&m_cs); }
     // Executes everything recorded and waits for the GPU: what a readback needs.

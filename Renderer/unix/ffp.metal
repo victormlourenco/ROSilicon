@@ -23,7 +23,8 @@ struct VSTransform {
     float4   depth_range;   // min, max, 1/(max-min) or 0
     float4   point_size;    // size, min, max
     uint     flags;
-    uint     pad[3];
+    float    target_scale;  // pixels drawn per client pixel
+    uint     pad[2];
 };
 
 struct VSFixed {
@@ -99,7 +100,8 @@ struct PSConstants {
     uint   fog_mode;
     uint   fog_formula;
     uint   specular_enable;
-    uint   pad[3];
+    uint   sharp_texels;    // the target scale, for a pre-transformed draw into a scaled target; else 0
+    uint   pad[2];
 };
 
 constant uint XF_RHW = 1u;
@@ -212,9 +214,20 @@ vertex VSOut ffp_vs(uint vid [[vertex_id]],
     if (xf.flags & XF_RHW) {
         // Pre-transformed: x/y are pixels in D3D9's convention, where pixel
         // centres sit on integers. Metal puts them on halves, hence the 0.5.
+        //
+        // Drawn at a scale, a client pixel is several pixels here, and the
+        // shift that turns D3D9's "pixel i is covered if i is inside" into
+        // Metal's coverage only works for edges between centres. An edge on
+        // an integer is one D3D9 rounds to that pixel's boundary, so it stays
+        // there; shifted, it would cut every pixel along it in half and leave
+        // a strip uncovered along the target's top and left. The 2D art the
+        // client draws sits on integers; projected geometry rarely does, and
+        // a shared vertex is moved the same for every triangle that uses it.
         float w = (pos.w != 0.0 && isfinite(pos.w)) ? 1.0 / pos.w : 1.0;
-        float2 ndc = float2(((pos.x + 0.5 - xf.viewport.x) / xf.viewport.z) * 2.0 - 1.0,
-                            1.0 - ((pos.y + 0.5 - xf.viewport.y) / xf.viewport.w) * 2.0);
+        float2 shift = float2(0.5);
+        if (xf.target_scale > 1.0) shift = select(float2(0.5), float2(0.0), abs(pos.xy - round(pos.xy)) < 1e-3);
+        float2 ndc = float2(((pos.x + shift.x - xf.viewport.x) / xf.viewport.z) * 2.0 - 1.0,
+                            1.0 - ((pos.y + shift.y - xf.viewport.y) / xf.viewport.w) * 2.0);
         // Metal applies the viewport's depth range to what we output, and an
         // RHW vertex's z is already final depth, so undo it.
         float z = xf.depth_range.z != 0.0 ? (pos.z - xf.depth_range.x) * xf.depth_range.z : pos.z;
@@ -339,7 +352,7 @@ vertex VSOut ffp_vs(uint vid [[vertex_id]],
     }
 
     float psize = fetch(vb, base + fx.psize_offset, fx.psize_type, float4(xf.point_size.x)).x;
-    out.point_size = clamp(psize, max(xf.point_size.y, 1.0), max(xf.point_size.z, 1.0));
+    out.point_size = clamp(psize, max(xf.point_size.y, 1.0), max(xf.point_size.z, 1.0)) * max(xf.target_scale, 1.0);
     return out;
 }
 
@@ -426,13 +439,31 @@ static bool alpha_test(uint func, float a, float ref)
     }
 }
 
-static float4 sample_stage(texture2d<float> t, sampler s, float4 coord, constant PSStage &st)
+static float4 sample_stage(texture2d<float> t, sampler s, float4 coord, constant PSStage &st, uint sharp)
 {
     if (!st.texture_bound) return float4(0, 0, 0, 1);
     float2 uv = coord.xy;
     if (st.projected) {
         float q = st.coord_count == 3 ? coord.z : (st.coord_count == 2 ? coord.y : coord.w);
         if (q != 0.0) uv /= q;
+    }
+    if (sharp) {
+        // Drawing the client's 2D art (pre-transformed, one texel to a
+        // client pixel) into a target stored at `sharp` times its size: a
+        // linear filter would now land between texels and soften every
+        // glyph and icon that was crisp at 1x. Where the texel footprint is
+        // one client pixel, snap the sample to the texel it covers, blending
+        // only the one screen pixel that straddles a seam. Scaled art (the
+        // world, stretched sprites) keeps its filtering.
+        float2 size = float2(t.get_width(), t.get_height());
+        float2 p = uv * size;
+        float2 tpp = fwidth(p); // texels per drawn pixel
+        float2 per_client = tpp * float(sharp);
+        if (all(abs(per_client - 1.0) < 0.05)) {
+            float2 seam = floor(p + 0.5);
+            p = seam + clamp((p - seam) / max(tpp, float2(1e-6)), -0.5, 0.5);
+            uv = p / size;
+        }
     }
     return t.sample(s, uv);
 }
@@ -460,14 +491,14 @@ fragment float4 ffp_fs(VSOut in [[stage_in]],
         if (st.color_op == TOP_DISABLE) break;
 
         switch (i) {
-        case 0: si.texture = sample_stage(t0, s0, in.texcoord0, st); break;
-        case 1: si.texture = sample_stage(t1, s1, in.texcoord1, st); break;
-        case 2: si.texture = sample_stage(t2, s2, in.texcoord2, st); break;
-        case 3: si.texture = sample_stage(t3, s3, in.texcoord3, st); break;
-        case 4: si.texture = sample_stage(t4, s4, in.texcoord4, st); break;
-        case 5: si.texture = sample_stage(t5, s5, in.texcoord5, st); break;
-        case 6: si.texture = sample_stage(t6, s6, in.texcoord6, st); break;
-        default: si.texture = sample_stage(t7, s7, in.texcoord7, st); break;
+        case 0: si.texture = sample_stage(t0, s0, in.texcoord0, st, pc.sharp_texels); break;
+        case 1: si.texture = sample_stage(t1, s1, in.texcoord1, st, pc.sharp_texels); break;
+        case 2: si.texture = sample_stage(t2, s2, in.texcoord2, st, pc.sharp_texels); break;
+        case 3: si.texture = sample_stage(t3, s3, in.texcoord3, st, pc.sharp_texels); break;
+        case 4: si.texture = sample_stage(t4, s4, in.texcoord4, st, pc.sharp_texels); break;
+        case 5: si.texture = sample_stage(t5, s5, in.texcoord5, st, pc.sharp_texels); break;
+        case 6: si.texture = sample_stage(t6, s6, in.texcoord6, st, pc.sharp_texels); break;
+        default: si.texture = sample_stage(t7, s7, in.texcoord7, st, pc.sharp_texels); break;
         }
         si.constant_ = st.stage_constant;
 
@@ -537,6 +568,396 @@ fragment float4 blit_fs(QuadOut in [[stage_in]], texture2d<float> src [[texture(
                         sampler smp [[sampler(0)]])
 {
     return src.sample(smp, in.uv);
+}
+
+// Presenting at a scale that is not a whole number ("sharp bilinear"): each
+// source pixel stays a flat block, and only the screen pixel that straddles
+// a seam between two of them blends, by how much of it falls on each side.
+// Away from a seam the coordinate snaps to the texel's centre, so the linear
+// sampler returns that texel exactly; at a seam the blend is one screen pixel
+// wide whatever the scale. Plain bilinear smears every source pixel across
+// its neighbours instead, and nearest makes them uneven widths.
+//
+// Below 1x — a backbuffer drawn at a render scale above what the screen
+// shows — it averages every source pixel under the destination one: a grid
+// of taps across the footprint, one per source pixel along each axis, up to
+// four. At a whole ratio the taps land on texel centres and this is an exact
+// box filter; a single bilinear tap would skip texels and alias.
+// smp must be linear.
+fragment float4 present_sharp_fs(QuadOut in [[stage_in]], texture2d<float> src [[texture(0)]],
+                                 sampler smp [[sampler(0)]])
+{
+    float2 size = float2(src.get_width(), src.get_height());
+    float2 p = in.uv * size;
+    float2 texels_per_pixel = max(fwidth(p), float2(1e-6));
+    if (any(texels_per_pixel > 1.001)) {
+        int2 n = clamp(int2(ceil(texels_per_pixel - 0.001)), 1, 4);
+        float4 sum = float4(0);
+        for (int j = 0; j < n.y; ++j) {
+            for (int i = 0; i < n.x; ++i) {
+                float2 f = (float2(i, j) + 0.5) / float2(n) - 0.5;
+                sum += src.sample(smp, (p + f * texels_per_pixel) / size);
+            }
+        }
+        return sum / float(n.x * n.y);
+    }
+    float2 seam = floor(p + 0.5);
+    p = seam + clamp((p - seam) / texels_per_pixel, -0.5, 0.5);
+    return src.sample(smp, p / size);
+}
+
+// ---- xBR: presenting a 1x frame on a screen with more pixels -----------------
+//
+// The client's sprites are pixel art, and a frame shown at 2x with nearest
+// turns every diagonal and curve of their outlines into a staircase of 2x2
+// blocks. xBR (Hyllian's level-2 rules) reads each source pixel's 5x5
+// neighbourhood, decides which of its four corners an edge runs past, and
+// for those cuts the corner along the edge, at 45 degrees or, where the edge
+// is shallower or steeper, at 1:2 — filling the cut with the colour on the
+// other side. Flat areas, gradients and single-pixel details come out as
+// nearest would have them: the restrictions below keep a corner from being
+// cut where that would round off a 1-pixel stroke of text or a dot.
+//
+// Two passes: xbr_analyze_fs decides every source pixel's corners once, at
+// the frame's resolution, and present_xbr_fs draws them at the screen's.
+//
+// The neighbourhood, for the corner toward I (each corner is the same rules
+// with the grid mirrored):
+//         A1 B1 C1
+//      A0 A  B  C  C4
+//      D0 D  E  F  F4
+//      G0 G  H  I  I4
+//         G5 H5 I5
+
+// YUV, with alpha carried along: a sprite's outline is where alpha changes.
+static float4 xbr_yuv(float4 c)
+{
+    return float4(dot(c.rgb, float3(0.299, 0.587, 0.114)),
+                  dot(c.rgb, float3(-0.169, -0.331, 0.499)),
+                  dot(c.rgb, float3(0.499, -0.418, -0.0813)), c.a);
+}
+
+// Distance between two colours, weighted toward brightness as the eye is.
+static float xbr_df(float4 a, float4 b) { return dot(abs(a - b), float4(48.0, 7.0, 6.0, 48.0)); }
+// Equal to within about three levels of brightness.
+static bool xbr_eq(float4 a, float4 b) { return xbr_df(a, b) < 0.6; }
+
+// How much of a screen pixel, `s` source pixels across, lies on the positive
+// side of a line whose value changes by `slope` per source pixel along it.
+static float xbr_cover(float v, float slope, float s) { return saturate(v / (slope * s) + 0.5); }
+
+// Which cuts a corner gets, as bits: 1 the 45-degree one, 2 the shallow one
+// (an edge through G and F), 4 the steep one (through C and H); 8 fills it
+// from F rather than H.
+//
+// e..i5: the neighbourhood in YUV, mirrored so the corner decided is toward
+// I. F is the neighbour along x toward it, H along y.
+static uint xbr_corner(float4 e, float4 f, float4 h, float4 i, float4 b, float4 d, float4 c, float4 g,
+                       float4 f4, float4 h5, float4 i4, float4 i5)
+{
+    // Not where E already matches a neighbour on the edge, and only where
+    // cutting keeps square corners square and 1-pixel features whole
+    // (Hyllian's "corner C" rules): the edge has to carry on past F or past
+    // H, or run through E as a diagonal line, or E be part of a larger shape
+    // along it. The corner of a window or a box has neither, so it stays.
+    bool restrict_ = !xbr_eq(e, f) && !xbr_eq(e, h) &&
+                     ((!xbr_eq(f, b) && !xbr_eq(f, c)) ||
+                      (!xbr_eq(h, d) && !xbr_eq(h, g)) ||
+                      (xbr_eq(e, i) && ((!xbr_eq(f, f4) && !xbr_eq(f, i4)) || (!xbr_eq(h, h5) && !xbr_eq(h, i5)))) ||
+                      xbr_eq(e, g) || xbr_eq(e, c));
+    if (!restrict_) return 0;
+    // Is there an edge along F-H (pixels alike across the anti-diagonal)
+    // rather than along E-I?
+    float e_r = xbr_df(e, c) + xbr_df(e, g) + xbr_df(i, h5) + xbr_df(i, f4) + 4.0 * xbr_df(h, f);
+    float i_r = xbr_df(h, d) + xbr_df(h, i5) + xbr_df(f, i4) + xbr_df(f, b) + 4.0 * xbr_df(e, i);
+    if (!(e_r < i_r)) return 0;
+    uint bits = 1;
+    if (2.0 * xbr_df(f, g) <= xbr_df(h, c) && !xbr_eq(e, g) && !xbr_eq(d, g)) bits |= 2;
+    if (xbr_df(f, g) >= 2.0 * xbr_df(h, c) && !xbr_eq(e, c) && !xbr_eq(b, c)) bits |= 4;
+    if (xbr_df(e, f) <= xbr_df(e, h)) bits |= 8;
+    return bits;
+}
+
+// First pass, at the frame's own resolution: each pixel's four corners
+// decided once, four bits each (corner k is toward x = k & 1 ? -1 : +1,
+// y = k & 2 ? -1 : +1), however many screen pixels the pixel becomes.
+fragment ushort xbr_analyze_fs(QuadOut in [[stage_in]], texture2d<float> src [[texture(0)]])
+{
+    int2 size = int2(src.get_width(), src.get_height());
+    int2 ip = int2(in.position.xy);
+    float4 yuv[5][5];
+    for (int y = 0; y < 5; ++y) {
+        for (int x = 0; x < 5; ++x) {
+            int2 q = clamp(ip + int2(x - 2, y - 2), int2(0), size - 1);
+            yuv[y][x] = xbr_yuv(src.read(uint2(q)));
+        }
+    }
+    uint flags = 0;
+    for (int k = 0; k < 4; ++k) {
+        int sx = (k & 1) ? -1 : 1, sy = (k & 2) ? -1 : 1;
+        #define N(dx, dy) yuv[2 + (dy) * sy][2 + (dx) * sx]
+        flags |= xbr_corner(N(0, 0), N(1, 0), N(0, 1), N(1, 1), N(0, -1), N(-1, 0), N(1, -1), N(-1, 1),
+                            N(2, 0), N(0, 2), N(2, 1), N(1, 2)) << (4 * k);
+        #undef N
+    }
+    return ushort(flags);
+}
+
+// Second pass, at the screen's: each screen pixel takes its source pixel's
+// colour and, for each corner cut, how much of the screen pixel the cut
+// covers — computed, not sampled, so it works at any ratio and the cut's
+// edge is antialiased over one screen pixel.
+fragment float4 present_xbr_fs(QuadOut in [[stage_in]], texture2d<float> src [[texture(0)]],
+                               texture2d<ushort> corners [[texture(1)]])
+{
+    int2 size = int2(src.get_width(), src.get_height());
+    float2 p = in.uv * float2(size);
+    float s = max(max(fwidth(p).x, fwidth(p).y), 1e-6); // source pixels per screen pixel
+    int2 ip = clamp(int2(floor(p)), int2(0), size - 1);
+    float2 fp = p - float2(ip);
+    float4 col = src.read(uint2(ip));
+    uint flags = corners.read(uint2(ip)).r;
+    if (flags == 0) return col;
+    for (int k = 0; k < 4; ++k) {
+        uint bits = (flags >> (4 * k)) & 0xf;
+        if (!(bits & 7)) continue;
+        int sx = (k & 1) ? -1 : 1, sy = (k & 2) ? -1 : 1;
+        float2 u = float2(sx > 0 ? fp.x : 1.0 - fp.x, sy > 0 ? fp.y : 1.0 - fp.y);
+        float cover = xbr_cover(u.x + u.y - 1.5, 2.0, s);
+        if (bits & 2) cover = max(cover, xbr_cover(u.y + 0.5 * u.x - 1.0, 1.5, s));
+        if (bits & 4) cover = max(cover, xbr_cover(u.x + 0.5 * u.y - 1.0, 1.5, s));
+        if (cover <= 0.0) continue;
+        int2 q = clamp(ip + ((bits & 8) ? int2(sx, 0) : int2(0, sy)), int2(0), size - 1);
+        col = mix(col, src.read(uint2(q)), cover);
+    }
+    return col;
+}
+
+// ---- MMPX and Scale2x: pixel art at 2x, by moving whole sub-pixels -----------
+//
+// Both split each source pixel into four (J top-left, K top-right, L
+// bottom-left, M bottom-right) and give each the colour of E or of one of
+// its four edge neighbours: nothing is blended, so the art keeps its palette
+// and its hard edges. Scale2x (EPX) fills a sub-pixel where two alike
+// neighbours meet at its corner. MMPX (McGuire and Gagiu, "MMPX
+// Style-Preserving Pixel Art Magnification", JCGT 2021) does that only where
+// it does not eat into outlines, thin lines and text, and adds rules for
+// shallow (2:1) edges and for where lines cross.
+//
+// The analysis pass writes each pixel's four choices, three bits each:
+// 0 E, 1 B (above), 2 D (left), 3 F (right), 4 H (below). The present pass
+// shows the one for the quadrant each screen pixel falls in.
+
+static float4 pa_px(texture2d<float> src, int2 ip, int2 size, int dx, int dy)
+{
+    return src.read(uint2(clamp(ip + int2(dx, dy), int2(0), size - 1)));
+}
+
+// Alike to within about two levels per channel: exact for pixel art, and
+// forgiving of the rounding a 16-bit texture picks up on its way to 8 bits.
+static bool pa_eq(float4 a, float4 b) { return all(abs(a - b) < 0.009); }
+// MMPX's brightness, which counts transparency as brighter than any colour.
+static float pa_luma(float4 c) { return (dot(c.rgb, float3(255.0)) + 1.0) * (256.0 - c.a * 255.0); }
+
+fragment ushort scale2x_analyze_fs(QuadOut in [[stage_in]], texture2d<float> src [[texture(0)]])
+{
+    int2 size = int2(src.get_width(), src.get_height());
+    int2 ip = int2(in.position.xy);
+    float4 B = pa_px(src, ip, size, 0, -1), D = pa_px(src, ip, size, -1, 0);
+    float4 F = pa_px(src, ip, size, 1, 0), H = pa_px(src, ip, size, 0, 1);
+    uint J = 0, K = 0, L = 0, M = 0;
+    if (pa_eq(D, B) && !pa_eq(B, F) && !pa_eq(D, H)) J = 2;
+    if (pa_eq(B, F) && !pa_eq(B, D) && !pa_eq(F, H)) K = 3;
+    if (pa_eq(D, H) && !pa_eq(D, B) && !pa_eq(H, F)) L = 2;
+    if (pa_eq(H, F) && !pa_eq(D, H) && !pa_eq(B, F)) M = 3;
+    return ushort(J | (K << 3) | (L << 6) | (M << 9));
+}
+
+fragment ushort mmpx_analyze_fs(QuadOut in [[stage_in]], texture2d<float> src [[texture(0)]])
+{
+    int2 size = int2(src.get_width(), src.get_height());
+    int2 ip = int2(in.position.xy);
+    #define S(dx, dy) pa_px(src, ip, size, dx, dy)
+    float4 A = S(-1, -1), B = S(0, -1), C = S(1, -1);
+    float4 D = S(-1, 0), E = S(0, 0), F = S(1, 0);
+    float4 G = S(-1, 1), H = S(0, 1), I = S(1, 1);
+    uint J = 0, K = 0, L = 0, M = 0;
+    if (!(pa_eq(A, E) && pa_eq(B, E) && pa_eq(C, E) && pa_eq(D, E) && pa_eq(F, E) &&
+          pa_eq(G, E) && pa_eq(H, E) && pa_eq(I, E))) {
+        float4 P = S(0, -2), Q = S(-2, 0), R = S(2, 0), Sd = S(0, 2);
+        float Bl = pa_luma(B), Dl = pa_luma(D), El = pa_luma(E), Fl = pa_luma(F), Hl = pa_luma(H);
+        #define EQ(a, b) pa_eq(a, b)
+        #define ANY3(x, a, b, c) (EQ(x, a) || EQ(x, b) || EQ(x, c))
+        #define ALL2(x, a, b) (EQ(x, a) && EQ(x, b))
+        #define ALL3(x, a, b, c) (EQ(x, a) && EQ(x, b) && EQ(x, c))
+        #define ALL4(x, a, b, c, d) (EQ(x, a) && EQ(x, b) && EQ(x, c) && EQ(x, d))
+        #define NONE2(x, a, b) (!EQ(x, a) && !EQ(x, b))
+        #define NONE4(x, a, b, c, d) (!EQ(x, a) && !EQ(x, b) && !EQ(x, c) && !EQ(x, d))
+
+        // 1:1 slopes: a corner where two alike neighbours meet, unless it
+        // would cut into a line E belongs to.
+        if (EQ(D, B) && !EQ(D, H) && !EQ(D, F) && (El >= Dl || EQ(E, A)) && ANY3(E, A, C, G) &&
+            (El < Dl || !EQ(A, D) || !EQ(E, P) || !EQ(E, Q))) J = 2;
+        if (EQ(B, F) && !EQ(B, D) && !EQ(B, H) && (El >= Bl || EQ(E, C)) && ANY3(E, A, C, I) &&
+            (El < Bl || !EQ(C, B) || !EQ(E, P) || !EQ(E, R))) K = 1;
+        if (EQ(H, D) && !EQ(H, F) && !EQ(H, B) && (El >= Hl || EQ(E, G)) && ANY3(E, A, G, I) &&
+            (El < Hl || !EQ(G, H) || !EQ(E, Sd) || !EQ(E, Q))) L = 4;
+        if (EQ(F, H) && !EQ(F, B) && !EQ(F, D) && (El >= Fl || EQ(E, I)) && ANY3(E, C, G, I) &&
+            (El < Fl || !EQ(I, H) || !EQ(E, R) || !EQ(E, Sd))) M = 3;
+
+        // Where lines cross or end against E.
+        if (!EQ(E, F) && ALL4(E, C, I, D, Q) && ALL2(F, B, H) && !EQ(F, S(3, 0))) K = M = 3;
+        if (!EQ(E, D) && ALL4(E, A, G, F, R) && ALL2(D, B, H) && !EQ(D, S(-3, 0))) J = L = 2;
+        if (!EQ(E, H) && ALL4(E, G, I, B, P) && ALL2(H, D, F) && !EQ(H, S(0, 3))) L = M = 4;
+        if (!EQ(E, B) && ALL4(E, A, C, H, Sd) && ALL2(B, D, F) && !EQ(B, S(0, -3))) J = K = 1;
+        if (Bl < El && ALL4(E, G, H, I, Sd) && NONE4(E, A, D, C, F)) J = K = 1;
+        if (Hl < El && ALL4(E, A, B, C, P) && NONE4(E, D, G, I, F)) L = M = 4;
+        if (Fl < El && ALL4(E, A, D, G, Q) && NONE4(E, B, C, I, H)) K = M = 3;
+        if (Dl < El && ALL4(E, C, F, I, R) && NONE4(E, B, A, G, H)) J = L = 2;
+
+        // 2:1 slopes: a shallow or steep edge carries on into the next
+        // sub-pixel along it.
+        if (!EQ(H, B)) {
+            if (!EQ(H, A) && !EQ(H, E) && !EQ(H, C)) {
+                if (ALL3(H, G, F, R) && NONE2(H, D, S(2, -1))) L = M;
+                if (ALL3(H, I, D, Q) && NONE2(H, F, S(-2, -1))) M = L;
+            }
+            if (!EQ(B, I) && !EQ(B, G) && !EQ(B, E)) {
+                if (ALL3(B, A, F, R) && NONE2(B, D, S(2, 1))) J = K;
+                if (ALL3(B, C, D, Q) && NONE2(B, F, S(-2, 1))) K = J;
+            }
+        }
+        if (!EQ(F, D)) {
+            if (!EQ(D, I) && !EQ(D, E) && !EQ(D, C)) {
+                if (ALL3(D, A, H, Sd) && NONE2(D, B, S(1, 2))) J = L;
+                if (ALL3(D, G, B, P) && NONE2(D, H, S(1, -2))) L = J;
+            }
+            if (!EQ(F, E) && !EQ(F, A) && !EQ(F, G)) {
+                if (ALL3(F, C, H, Sd) && NONE2(F, B, S(-1, 2))) K = M;
+                if (ALL3(F, I, B, P) && NONE2(F, H, S(-1, -2))) M = K;
+            }
+        }
+        #undef EQ
+        #undef ANY3
+        #undef ALL2
+        #undef ALL3
+        #undef ALL4
+        #undef NONE2
+        #undef NONE4
+    }
+    #undef S
+    return ushort(J | (K << 3) | (L << 6) | (M << 9));
+}
+
+// Shows each screen pixel the sub-pixel of its source pixel it falls in.
+fragment float4 present_subpixel_fs(QuadOut in [[stage_in]], texture2d<float> src [[texture(0)]],
+                                    texture2d<ushort> choices [[texture(1)]])
+{
+    int2 size = int2(src.get_width(), src.get_height());
+    float2 p = in.uv * float2(size);
+    int2 ip = clamp(int2(floor(p)), int2(0), size - 1);
+    float2 fp = p - float2(ip);
+    uint quadrant = (fp.x >= 0.5 ? 1u : 0u) + (fp.y >= 0.5 ? 2u : 0u);
+    uint pick = (uint(choices.read(uint2(ip)).r) >> (3 * quadrant)) & 7;
+    const int2 offsets[5] = { int2(0, 0), int2(0, -1), int2(-1, 0), int2(1, 0), int2(0, 1) };
+    return pa_px(src, ip, size, offsets[min(pick, 4u)].x, offsets[min(pick, 4u)].y);
+}
+
+// ---- FXAA: anti-aliasing the 3D scene -----------------------------------------
+//
+// Run on the backbuffer once the client has drawn its world and before it
+// draws the interface (see apply_scene_aa). The structure of FXAA 3.11's
+// quality path: find pixels on an edge from the local contrast in luma, tell
+// a horizontal edge from a vertical one, walk along the edge both ways to its
+// ends, and shift the pixel's sample across the edge by how far along that
+// span it sits — plus a sub-pixel blend for features smaller than a pixel.
+// The result is the staircase of a polygon edge turned into a gradient, at
+// the cost of a little softness on texture detail.
+
+static float fxaa_luma(float4 c) { return dot(c.rgb, float3(0.299, 0.587, 0.114)); }
+
+fragment float4 fxaa_fs(QuadOut in [[stage_in]], texture2d<float> src [[texture(0)]],
+                        sampler smp [[sampler(0)]])
+{
+    const float edge_threshold = 0.166, edge_threshold_min = 0.0625, subpix_quality = 0.5;
+    const float steps[12] = { 1.0, 1.0, 1.0, 1.0, 1.0, 1.5, 2.0, 2.0, 2.0, 2.0, 4.0, 8.0 };
+    float2 rcp_frame = 1.0 / float2(src.get_width(), src.get_height());
+    float2 pos = in.uv;
+
+    float4 rgbM = src.sample(smp, pos);
+    float M = fxaa_luma(rgbM);
+    float N = fxaa_luma(src.sample(smp, pos, int2(0, -1)));
+    float S = fxaa_luma(src.sample(smp, pos, int2(0, 1)));
+    float W = fxaa_luma(src.sample(smp, pos, int2(-1, 0)));
+    float E = fxaa_luma(src.sample(smp, pos, int2(1, 0)));
+    float max_luma = max(max(max(N, S), max(W, E)), M);
+    float min_luma = min(min(min(N, S), min(W, E)), M);
+    float range = max_luma - min_luma;
+    if (range < max(edge_threshold_min, max_luma * edge_threshold)) return rgbM;
+
+    float NW = fxaa_luma(src.sample(smp, pos, int2(-1, -1)));
+    float NE = fxaa_luma(src.sample(smp, pos, int2(1, -1)));
+    float SW = fxaa_luma(src.sample(smp, pos, int2(-1, 1)));
+    float SE = fxaa_luma(src.sample(smp, pos, int2(1, 1)));
+
+    // Horizontal or vertical edge: second differences across each axis.
+    float edge_horz = abs(NW - 2.0 * W + SW) + 2.0 * abs(N - 2.0 * M + S) + abs(NE - 2.0 * E + SE);
+    float edge_vert = abs(NW - 2.0 * N + NE) + 2.0 * abs(W - 2.0 * M + E) + abs(SW - 2.0 * S + SE);
+    bool horz = edge_horz >= edge_vert;
+    float step_length = horz ? rcp_frame.y : rcp_frame.x;
+
+    // Which side of the pixel the edge is on: the neighbour across it that
+    // differs most.
+    float luma1 = horz ? N : W, luma2 = horz ? S : E;
+    float gradient1 = luma1 - M, gradient2 = luma2 - M;
+    bool side1 = abs(gradient1) >= abs(gradient2);
+    float gradient_scaled = 0.25 * max(abs(gradient1), abs(gradient2));
+    float local_luma;
+    if (side1) { step_length = -step_length; local_luma = 0.5 * (luma1 + M); }
+    else local_luma = 0.5 * (luma2 + M);
+
+    // Walk along the edge, half a pixel over onto it, both ways.
+    float2 cur = pos;
+    if (horz) cur.y += step_length * 0.5; else cur.x += step_length * 0.5;
+    float2 offset = horz ? float2(rcp_frame.x, 0.0) : float2(0.0, rcp_frame.y);
+    float2 p1 = cur - offset, p2 = cur + offset;
+    float end1 = fxaa_luma(src.sample(smp, p1)) - local_luma;
+    float end2 = fxaa_luma(src.sample(smp, p2)) - local_luma;
+    bool done1 = abs(end1) >= gradient_scaled, done2 = abs(end2) >= gradient_scaled;
+    for (int i = 0; i < 12 && !(done1 && done2); ++i) {
+        if (!done1) {
+            p1 -= offset * steps[i];
+            end1 = fxaa_luma(src.sample(smp, p1)) - local_luma;
+            done1 = abs(end1) >= gradient_scaled;
+        }
+        if (!done2) {
+            p2 += offset * steps[i];
+            end2 = fxaa_luma(src.sample(smp, p2)) - local_luma;
+            done2 = abs(end2) >= gradient_scaled;
+        }
+    }
+
+    // How far along the span this pixel is: the nearer end decides, and only
+    // if the luma there goes the way that makes this pixel the edge's.
+    float dist1 = horz ? pos.x - p1.x : pos.y - p1.y;
+    float dist2 = horz ? p2.x - pos.x : p2.y - pos.y;
+    bool nearer1 = dist1 < dist2;
+    float dist = min(dist1, dist2);
+    float span = dist1 + dist2;
+    bool centre_smaller = M < local_luma;
+    bool good_span = ((nearer1 ? end1 : end2) < 0.0) != centre_smaller;
+    float pixel_offset = good_span ? -dist / span + 0.5 : 0.0;
+
+    // Sub-pixel aliasing: how far the pixel stands out from its 3x3 average.
+    float average = (2.0 * (N + S + W + E) + (NW + NE + SW + SE)) / 12.0;
+    float sub1 = saturate(abs(average - M) / range);
+    float sub2 = (-2.0 * sub1 + 3.0) * sub1 * sub1;
+    float sub_offset = sub2 * sub2 * subpix_quality;
+
+    float final_offset = max(pixel_offset, sub_offset);
+    float2 final_pos = pos;
+    if (horz) final_pos.y += final_offset * step_length; else final_pos.x += final_offset * step_length;
+    return src.sample(smp, final_pos);
 }
 
 // Clearing a rect inside a pass that has already drawn: a quad at the clear

@@ -513,6 +513,13 @@ HRESULT STDMETHODCALLTYPE Device::CreateIndexBuffer(UINT length, DWORD usage, D3
     return D3D_OK;
 }
 
+uint32_t Device::DisplayScaledFlag(UINT w, UINT h, DWORD usage) const
+{
+    if (!(usage & (D3DUSAGE_RENDERTARGET | D3DUSAGE_DEPTHSTENCIL)) || !m_swapchain) return 0;
+    const D3DPRESENT_PARAMETERS &pp = m_swapchain->Params();
+    return w == pp.BackBufferWidth && h == pp.BackBufferHeight ? ROMTL_TEX_DISPLAY_SCALED : 0;
+}
+
 HRESULT Device::CreateSurfaceInternal(UINT w, UINT h, D3DFORMAT fmt, D3DPOOL pool, DWORD usage, BOOL lockable,
                                       IDirect3DSurface9 **out)
 {
@@ -538,7 +545,8 @@ HRESULT Device::CreateSurfaceInternal(UINT w, UINT h, D3DFORMAT fmt, D3DPOOL poo
         c->height = h;
         c->levels = 1;
         c->flags = (usage & D3DUSAGE_RENDERTARGET ? ROMTL_TEX_RENDER_TARGET : 0) |
-                   (usage & D3DUSAGE_DEPTHSTENCIL ? ROMTL_TEX_DEPTH_STENCIL : 0);
+                   (usage & D3DUSAGE_DEPTHSTENCIL ? ROMTL_TEX_DEPTH_STENCIL : 0) |
+                   DisplayScaledFlag(w, h, usage);
     }
     *out = new Surface(this, nullptr, nullptr, d, id, 0, 0, true);
     return D3D_OK;

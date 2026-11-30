@@ -91,7 +91,7 @@ HRESULT SwapChain::Init(D3DPRESENT_PARAMETERS *pp, HWND focus)
     c->width = d.Width;
     c->height = d.Height;
     c->levels = 1;
-    c->flags = ROMTL_TEX_RENDER_TARGET;
+    c->flags = ROMTL_TEX_RENDER_TARGET | ROMTL_TEX_DISPLAY_SCALED;
     m_backbuffer = new Surface(m_device, nullptr, static_cast<IDirect3DSwapChain9Ex *>(this), d, id, 0, 0, true);
     // Owned by the swapchain alone: drop the creation reference for a bound one.
     m_backbuffer->AddRefBound();

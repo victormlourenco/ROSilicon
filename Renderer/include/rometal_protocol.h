@@ -19,7 +19,7 @@
 
 #include <stdint.h>
 
-#define ROMTL_PROTOCOL_VERSION 2u
+#define ROMTL_PROTOCOL_VERSION 3u
 
 /* ---- unix calls -------------------------------------------------------- */
 
@@ -182,6 +182,11 @@ enum {
 #define ROMTL_TEX_RENDER_TARGET 0x1u
 #define ROMTL_TEX_DEPTH_STENCIL 0x2u
 #define ROMTL_TEX_CUBE          0x4u
+/* A render target or depth buffer the backbuffer's size (the backbuffer
+ * among them). With ROMETAL_RENDER_SCALE the unix side stores these at that
+ * many times their size and draws into them at it; every coordinate on the
+ * wire stays in the client's pixels. */
+#define ROMTL_TEX_DISPLAY_SCALED 0x8u
 
 typedef struct romtl_cmd_create_texture {
     romtl_cmd hdr;
@@ -326,7 +331,8 @@ typedef struct romtl_vs_transform {
     float    depth_range[4];       /* min_z, max_z, 1/(max_z-min_z) or 0, pad */
     float    point_size[4];        /* size, min, max, pad */
     uint32_t flags;                /* ROMTL_XF_* */
-    uint32_t pad[3];
+    float    target_scale;         /* the unix side fills it: pixels drawn per client pixel */
+    uint32_t pad[2];
 } romtl_vs_transform;
 
 /* Vertex element types: a subset of D3DDECLTYPE, numbered as D3D numbers them,
@@ -439,7 +445,8 @@ typedef struct romtl_ps_constants {
     uint32_t fog_mode;          /* ROMTL_FOG_* (TABLE is the only one the pixel shader computes) */
     uint32_t fog_formula;
     uint32_t specular_enable;
-    uint32_t pad[3];
+    uint32_t sharp_texels;      /* the unix side fills it: the target scale, for a pre-transformed draw into a scaled target */
+    uint32_t pad[2];
 } romtl_ps_constants;
 
 typedef struct romtl_cmd_set_vs_transform { romtl_cmd hdr; uint32_t pad[2]; romtl_vs_transform data; } romtl_cmd_set_vs_transform;

@@ -415,7 +415,7 @@ bool TextureBase::Create(IUnknown *iface)
         c->levels = m_levels;
         c->flags = (m_usage & D3DUSAGE_RENDERTARGET ? ROMTL_TEX_RENDER_TARGET : 0) |
                    (m_usage & D3DUSAGE_DEPTHSTENCIL ? ROMTL_TEX_DEPTH_STENCIL : 0) |
-                   (m_type == D3DRTYPE_CUBETEXTURE ? ROMTL_TEX_CUBE : 0);
+                   (m_type == D3DRTYPE_CUBETEXTURE ? ROMTL_TEX_CUBE : m_device->DisplayScaledFlag(m_width, m_height, m_usage));
     }
     m_surfaces = (Surface **)calloc(m_faces * m_levels, sizeof(Surface *));
     for (UINT f = 0; f < m_faces; ++f) {
