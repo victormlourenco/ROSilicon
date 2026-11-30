@@ -415,7 +415,9 @@ HRESULT STDMETHODCALLTYPE SwapChain::Present(const RECT *src, const RECT *dst, H
     c->swapchain_id = m_attached ? m_id : 0;
     c->backbuffer_id = m_backbuffer ? m_backbuffer->GpuId() : 0;
     c->sync_interval = m_pp.PresentationInterval == D3DPRESENT_INTERVAL_IMMEDIATE ? 0 : 1;
-    m_device->Stream().Submit(0); // PRESENT commits the command buffer itself
+    // PRESENT commits the command buffer itself; FRAME lets the frame cap
+    // hold the client here until its next frame is due.
+    m_device->Stream().Submit(ROMTL_SUBMIT_FRAME);
     if (m_backbuffer) m_backbuffer->InvalidateSystemCopy();
     ++m_presentCount;
     }

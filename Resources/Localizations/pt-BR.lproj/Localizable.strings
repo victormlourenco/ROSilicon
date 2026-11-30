@@ -39,6 +39,10 @@
 "menu.sprites.mmpx" = "Pixel art (MMPX)";
 "menu.sprites.xbr" = "Suave (xBR)";
 "help.sprites" = "Redesenha personagens e monstros com mais detalhe. Pixel art mantém o visual original com degraus mais finos; Suave arredonda as bordas. Precisa da resolução Nítida (2×) ou maior, e pode reduzir a taxa de quadros em lugares cheios.";
+"menu.frame_cap" = "Limite de quadros";
+"menu.frame_cap.off" = "Desativado (conforme a tela)";
+"menu.frame_cap.fps" = "%d fps";
+"help.frame_cap" = "Limita quantos quadros por segundo o jogo desenha. O mundo do jogo se move cerca de 60 vezes por segundo, então a 60 fps a imagem fica quase igual e gasta menos energia: o Mac esquenta menos e a bateria dura mais. Sem limite, os giros de câmera ficam mais suaves.";
 "help.d3d9_backend" = "O que converte o Direct3D 9 do jogo em Metal. O DXVK passa pelo Vulkan; o ROMetal é feito para o Ragnarok, vai direto ao Metal e é experimental. Vale a partir da próxima vez que você clicar em Jogar.";
 "menu.vulkan_driver" = "Driver Vulkan";
 "menu.vulkan_driver.kosmickrisp" = "KosmicKrisp";
@@ -175,6 +179,7 @@
 "log.render_scale" = "Escala de renderização do ROMetal: %d×.";
 "log.aa_fxaa" = "Antisserrilhamento do ROMetal: FXAA.";
 "log.sprites" = "Ampliação de sprites do ROMetal: %@.";
+"log.frame_cap" = "Limite de quadros do ROMetal: %d fps.";
 "log.vulkan_driver" = "Driver Vulkan: %@.";
 "log.rosettax87_jit" = "O código x87 roda com o rosettax87_jit — o macOS pede sua senha para deixá-lo se conectar ao jogo.";
 "log.x87_disabled" = "Sem tradução x87 acelerada: o código x87 do cliente roda no Rosetta padrão, mais lento.";

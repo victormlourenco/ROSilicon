@@ -60,6 +60,7 @@ typedef struct romtl_attach_window_params {
 #define ROMTL_SUBMIT_COMMIT 0x1u /* end the Metal command buffer after this stream */
 #define ROMTL_SUBMIT_WAIT   0x2u /* and wait for the GPU to finish it */
 #define ROMTL_SUBMIT_DRAIN  0x4u /* return only once every stream submitted so far has been executed */
+#define ROMTL_SUBMIT_FRAME  0x8u /* the stream ends a frame (Present): the frame cap paces these */
 
 /*
  * Streams are executed by a thread of rometal.so's own: a submit queues the

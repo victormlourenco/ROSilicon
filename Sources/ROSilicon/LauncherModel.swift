@@ -76,6 +76,13 @@ final class LauncherModel: ObservableObject {
     ) ?? .default {
         didSet { UserDefaults.standard.set(rometalSprites.rawValue, forKey: Self.rometalSpritesKey) }
     }
+    /// The most frames a second ROMetal lets the client draw, from the ROMetal
+    /// settings. Off, the display's pace, unless someone chose a cap.
+    @Published var rometalFrameCap = ROMetalFrameCap(
+        rawValue: UserDefaults.standard.integer(forKey: LauncherModel.rometalFrameCapKey)
+    ) ?? .default {
+        didSet { UserDefaults.standard.set(rometalFrameCap.rawValue, forKey: Self.rometalFrameCapKey) }
+    }
     /// Saved immediately, applied on the next Install/Repair or Play. Changing
     /// a preference must not start Wine or initialize a prefix on its own.
     @Published var commandShortcuts = GameKeyboardSettings.load(
@@ -141,6 +148,7 @@ final class LauncherModel: ObservableObject {
     private static let rometalSpritesKey = "rometalSprites"
     private static let rometalAntiAliasingKey = "rometalAntiAliasing"
     private static let rometalRenderScaleKey = "rometalRenderScale"
+    private static let rometalFrameCapKey = "rometalFrameCap"
     private static let wineDebugKey = "wineDebug"
     private static let extraEnvironmentKey = "extraEnvironment"
     private static let profileKey = "profile"
@@ -262,7 +270,8 @@ final class LauncherModel: ObservableObject {
             paths: paths, reporter: reporter, metalHUD: metalHUD, options: launchOptions,
             keyboard: GameKeyboardSettings(commandShortcuts: commandShortcuts), x87: x87Backend,
             vulkan: vulkanDriver, d3d9: d3d9Backend,
-            renderScale: rometalRenderScale, antiAliasing: rometalAntiAliasing, sprites: rometalSprites)
+            renderScale: rometalRenderScale, antiAliasing: rometalAntiAliasing, sprites: rometalSprites,
+            frameCap: rometalFrameCap)
         let id = UUID()
         if games.isEmpty {
             failure = nil

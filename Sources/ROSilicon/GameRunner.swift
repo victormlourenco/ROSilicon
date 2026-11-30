@@ -73,6 +73,8 @@ struct GameRunner: Sendable {
     var antiAliasing = ROMetalAntiAliasing.default
     /// Whether ROMetal upscales sprites; meaningless to DXVK.
     var sprites = ROMetalSpriteUpscaler.default
+    /// The most frames a second ROMetal draws; meaningless to DXVK.
+    var frameCap = ROMetalFrameCap.default
 
     /// The hook that will actually run, which is none at all before macOS 26.
     /// What the log says and what `prepare()` insists on both follow from
@@ -141,6 +143,10 @@ struct GameRunner: Sendable {
         if backend == .rometal, antiAliasing != .off {
             antiAliasing.apply(to: &environment)
             await reporter.log(Strings.logAntiAliasingFXAA)
+        }
+        if backend == .rometal, frameCap != .off {
+            frameCap.apply(to: &environment)
+            await reporter.log(Strings.logFrameCap(frameCap.rawValue))
         }
         // At 1× there are no pixels to show finer sprites in, so the menu
         // greys the choice out there and it is not applied.
