@@ -567,6 +567,10 @@ struct ContentView: View {
                                    selection: $model.rometalSprites,
                                    options: ROMetalSpriteUpscaler.allCases,
                                    disabled: model.rometalRenderScale == .x1) { $0.menuLabel }
+                    Divider()
+                    rometalSetting(Strings.menuFrameCapTitle, help: Strings.frameCapHelp,
+                                   selection: $model.rometalFrameCap,
+                                   options: ROMetalFrameCap.allCases) { $0.menuLabel }
                 }
                 .padding(8)
             }
@@ -575,9 +579,10 @@ struct ContentView: View {
                     model.rometalRenderScale = .default
                     model.rometalAntiAliasing = .default
                     model.rometalSprites = .default
+                    model.rometalFrameCap = .default
                 }
                 .disabled(model.rometalRenderScale == .default && model.rometalAntiAliasing == .default
-                          && model.rometalSprites == .default)
+                          && model.rometalSprites == .default && model.rometalFrameCap == .default)
                 Spacer()
                 Button(Strings.done) { editor = nil }
                     .keyboardShortcut(.defaultAction)

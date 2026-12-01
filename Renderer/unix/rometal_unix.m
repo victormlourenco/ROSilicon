@@ -26,6 +26,7 @@
 - (CGFloat)backingScaleFactor;
 @end
 #include <dispatch/dispatch.h>
+#include <mach/mach_time.h>
 #include <dlfcn.h>
 #include <pthread.h>
 #include <stdatomic.h>
@@ -52,6 +53,11 @@ typedef NTSTATUS_T (*unixlib_entry_t)(void *args);
 static int log_level = 1; /* 0 quiet, 1 warnings, 2 info, 3 debug */
 static int stats_enabled;
 static int sync_mode; /* ROMETAL_SYNC=1: execute streams on the client's thread, as before */
+/* ROMETAL_FRAME_CAP=N: at most N frames a second. The client draws a frame on
+ * every pass of its main loop, while its world only moves on a ~62.5 Hz tick,
+ * so above that most frames repeat the last one's state; a cap at 60 saves
+ * that CPU and GPU work. 0, unset, is no cap: the display paces as before. */
+static uint32_t frame_cap;
 static int rename_disabled; /* ROMETAL_NO_RENAME=1: the old in-pass uploads, for comparison */
 static int sharp_disabled; /* ROMETAL_SHARP=0: plain bilinear at a fractional scale, as before */
 /* ROMETAL_RENDER_SCALE=N: the backbuffer and the targets its size are drawn
@@ -718,6 +724,7 @@ static struct {
     uint64_t aa_frames, aa_applied;
     double submit_seconds, wait_seconds; /* executing streams, and of that time blocked */
     double client_blocked_seconds;       /* the client's thread waiting inside submits */
+    double capped_seconds;               /* of that, held back by the frame cap */
     double last_report;
 } stats;
 
@@ -2444,9 +2451,10 @@ static void report_stats(void)
         double interval = dt * 1000.0 / f;
         double encode = stats.submit_seconds * 1000.0 / f, blocked = stats.wait_seconds * 1000.0 / f;
         double client_wait = stats.client_blocked_seconds * 1000.0 / f;
-        if (sync_mode) client_wait = encode;
-        fprintf(stderr, "rometal:   CPU per frame: %.2f ms interval; client thread waits %.2f ms in rometal.so; encoding %.2f ms (%.2f ms of it blocked on display/GPU) on the %s thread\n",
-                interval, client_wait, encode, blocked, sync_mode ? "client's" : "encoding");
+        double capped = stats.capped_seconds * 1000.0 / f;
+        if (sync_mode) client_wait = encode + capped;
+        fprintf(stderr, "rometal:   CPU per frame: %.2f ms interval; client thread waits %.2f ms in rometal.so (%.2f ms of it the frame cap); encoding %.2f ms (%.2f ms of it blocked on display/GPU) on the %s thread\n",
+                interval, client_wait, capped, encode, blocked, sync_mode ? "client's" : "encoding");
     }
     fprintf(stderr, "rometal:   GPU %.2f ms/frame; render-target uses moved ahead of the frame: %.1f/frame; depth stores skipped: %.1f/frame\n",
             atomic_exchange(&gpu_time_us, 0) / 1000.0 / f, stats.rt_versions / f, stats.depth_stores_skipped / f);
@@ -2906,6 +2914,9 @@ static NTSTATUS_T call_init(void *args)
         sharp_texels_disabled = st2 && *st2 == '0';
         const char *sy = getenv("ROMETAL_SYNC");
         sync_mode = sy && *sy && *sy != '0';
+        const char *fc = getenv("ROMETAL_FRAME_CAP");
+        if (fc && atoi(fc) > 0) frame_cap = atoi(fc) > 1000 ? 1000 : (uint32_t)atoi(fc);
+        if (frame_cap) INFO("frame cap: %u fps", frame_cap);
         const char *rv = getenv("ROMETAL_RT_VERSIONS");
         rt_versions_disabled = !(rv && *rv && *rv != '0');
         p->log_level = (uint32_t)log_level;
@@ -3069,6 +3080,36 @@ static void drain(void)
     pthread_mutex_unlock(&queue_lock);
 }
 
+/* Holds the client's thread at the end of a frame until the next one is due,
+ * on a clock of deadlines a frame interval apart, so the rate does not drift
+ * with how long each frame took. A client more than a frame late starts the
+ * clock over instead of racing to catch up. The frame has been queued by
+ * then, so the encoding thread and the GPU carry on with it meanwhile. */
+static void pace_frame(void)
+{
+    static uint64_t next, period;
+    if (!period) {
+        mach_timebase_info_data_t tb;
+        mach_timebase_info(&tb);
+        period = (uint64_t)(1e9 / frame_cap * tb.denom / tb.numer);
+    }
+    uint64_t now = mach_absolute_time();
+    if (!next || now >= next + period) {
+        next = now + period;
+        return;
+    }
+    if (now < next) {
+        double t0 = stats_enabled ? now_seconds() : 0;
+        mach_wait_until(next);
+        if (stats_enabled) {
+            double held = now_seconds() - t0;
+            stats.capped_seconds += held;
+            stats.client_blocked_seconds += held;
+        }
+    }
+    next += period;
+}
+
 static NTSTATUS_T call_submit(void *args)
 {
     romtl_submit_params *p = args;
@@ -3077,6 +3118,7 @@ static NTSTATUS_T call_submit(void *args)
     stats.submits++;
     if (sync_mode) {
         execute_submitted(GUEST_PTR(p->data), p->size, p->flags);
+        if (frame_cap && (p->flags & ROMTL_SUBMIT_FRAME)) pace_frame();
         return 0;
     }
     if (!async_started) {
@@ -3112,6 +3154,7 @@ static NTSTATUS_T call_submit(void *args)
     }
     pthread_mutex_unlock(&queue_lock);
     if (stats_enabled) stats.client_blocked_seconds += now_seconds() - t0;
+    if (frame_cap && (p->flags & ROMTL_SUBMIT_FRAME)) pace_frame();
     return 0;
 }
 

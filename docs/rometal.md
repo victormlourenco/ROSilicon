@@ -320,6 +320,25 @@ a frame from 1.27 ms to 0.73. `ROMETAL_SYNC=1` executes on the client's
 thread again, for comparison. `ROMETAL_STATS` shows how long the client's
 thread waited in `rometal.so` and how long encoding took.
 
+### Frame rate limit
+
+The client draws a frame on every pass of its main loop (`Update`, then
+`Sleep(1)`), but its world moves only on a tick of 1000/60 ms, truncated to
+16 ms, so about 62.5 Hz. On a 120 Hz display about half its frames show
+nothing new but camera movement. `ROMETAL_FRAME_CAP=N` (the launcher's
+**Frame Rate Limit** in ROMetal Settings: off, 30, 60, 90 or 120) lets the
+client draw at most N frames a second. It is off by default, which leaves
+pacing to the display, as before.
+
+`Present` marks its submit `ROMTL_SUBMIT_FRAME`. Once that stream is queued,
+`rometal.so` holds the client's thread until the next frame is due, on a
+clock of deadlines one interval apart (`mach_wait_until`), so the rate
+doesn't drift with frame times. A client more than a frame late starts the
+clock over rather than rushing to catch up. The encoding thread and the GPU
+carry on with the queued frame meanwhile. `ROMETAL_STATS` reports how much of
+the client's wait was the cap. The benchmark, presenting every tenth frame,
+presents exactly 60 and 30 times a second with caps of 60 and 30.
+
 ### What happens to a frame
 
 1. D3D9 calls change state on the PE side. Nothing crosses yet.

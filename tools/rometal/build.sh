@@ -100,7 +100,11 @@ i686-w64-mingw32-gcc "${OPT[@]}" "${WARN[@]}" -shared -I "$SRC/include" \
 python3 "$HERE/make-builtin.py" "$OUT/wine/i386-windows/rometal.dll"
 
 echo "==> d3d9.dll (i686)"
-CXXFLAGS=(-std=c++17 "${OPT[@]}" "${WARN[@]}" -fno-exceptions -fno-rtti -I "$SRC/include")
+# SSE2 scalar math, not x87: Rosetta translates x87 slowly, and the client
+# sets the x87 control word to 24-bit precision under us. Win32 only
+# guarantees a 4-byte-aligned stack, so realign wherever SSE needs 16.
+CXXFLAGS=(-std=c++17 "${OPT[@]}" "${WARN[@]}" -msse2 -mfpmath=sse -mstackrealign
+          -fno-exceptions -fno-rtti -I "$SRC/include")
 objects=()
 for source in "$SRC"/d3d9/*.cpp; do
     object="$BUILD/pe/$(basename "${source%.cpp}").o"

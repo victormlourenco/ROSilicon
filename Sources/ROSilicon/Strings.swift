@@ -58,6 +58,10 @@ enum Strings {
     static var menuSpritesMMPX: String { t("menu.sprites.mmpx") }
     static var menuSpritesXBR: String { t("menu.sprites.xbr") }
     static var spritesHelp: String { t("help.sprites") }
+    static var menuFrameCapTitle: String { t("menu.frame_cap") }
+    static var menuFrameCapOff: String { t("menu.frame_cap.off") }
+    static func menuFrameCapFPS(_ fps: Int) -> String { t("menu.frame_cap.fps", fps) }
+    static var frameCapHelp: String { t("help.frame_cap") }
     static var menuVulkanDriver: String { t("menu.vulkan_driver") }
     static var menuVulkanKosmicKrisp: String { t("menu.vulkan_driver.kosmickrisp") }
     static var menuVulkanMoltenVK: String { t("menu.vulkan_driver.moltenvk") }
@@ -223,6 +227,7 @@ enum Strings {
     static func logRenderScale(_ factor: Int) -> String { t("log.render_scale", factor) }
     static func logSprites(_ name: String) -> String { t("log.sprites", name) }
     static var logAntiAliasingFXAA: String { t("log.aa_fxaa") }
+    static func logFrameCap(_ fps: Int) -> String { t("log.frame_cap", fps) }
     static func logVulkanDriver(_ name: String) -> String { t("log.vulkan_driver", name) }
     static var logRosettaX87JIT: String { t("log.rosettax87_jit") }
     static var logX87Disabled: String { t("log.x87_disabled") }
