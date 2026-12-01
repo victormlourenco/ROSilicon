@@ -5,7 +5,7 @@ import Foundation
 /// DXVK is the one the launcher has always shipped: D3D9 to Vulkan, and a
 /// Vulkan driver — MoltenVK or KosmicKrisp, see ``VulkanDriver`` — from there
 /// to Metal. ROMetal is the alternative, built in this repository
-/// (`Renderer/`, see docs/rometal.md): a Direct3D 9 written for this client
+/// (`Renderer/`, see Renderer/docs): a Direct3D 9 written for this client
 /// alone — the fixed-function pipeline, thousands of `DrawPrimitiveUP`
 /// sprites — that records the frame and hands it to Metal in one call, with
 /// no Vulkan and no shader compiler in between.

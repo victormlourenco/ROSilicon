@@ -8,7 +8,7 @@ import Foundation
 /// many times that, and the screen gets the result. On a Retina screen 2× is
 /// one drawn pixel per screen pixel; 3× and 4× draw more than the screen
 /// shows and average it down, which smooths edges further at several times
-/// the GPU work (see docs/rometal.md, Render scale). Sprite upscaling needs at
+/// the GPU work (see Renderer/docs/settings.md, Render scale). Sprite upscaling needs at
 /// least 2×, and is unavailable at 1×.
 enum ROMetalRenderScale: Int, CaseIterable, Identifiable, Sendable {
     case x1 = 1, x2, x3, x4
