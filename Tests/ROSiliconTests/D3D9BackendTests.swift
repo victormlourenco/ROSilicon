@@ -91,6 +91,13 @@ struct D3D9BackendTests {
         }
     }
 
+    /// ROMetal's DirectDraw is loaded only when there is one to load, and
+    /// DXVK leaves the client's DirectX 7 renderer on Wine's.
+    @Test func onlyROMetalOverridesDDraw() {
+        #expect(!D3D9Backend.dxvk.dllOverrides.contains("ddraw"))
+        #expect(D3D9Backend.rometal.dllOverrides.contains("ddraw=n,b") == D3D9Backend.isROMetalDDrawBundled)
+    }
+
     /// `prepare()` links one of these, so each case has to name a file the
     /// build actually stages — the DXVK built for the run's driver, or
     /// ROMetal's.

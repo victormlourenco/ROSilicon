@@ -10,9 +10,10 @@
 # on top of it for DXVK, the pinned Wine runtime downloaded by `make restore`,
 # and the two DXVK commits, one per Vulkan driver, cloned by `make dxvk`:
 # MoltenVK's from `Packaging/D9VK/source-lock.json` and KosmicKrisp's from
-# `Packaging/D9VK/kosmickrisp/source-lock.json`. ROMetal is built from this
-# repository with the same mingw-w64 and Xcode's Metal compiler, which from
-# Xcode 26 is a separate download. The runtime already carries MoltenVK,
+# `Packaging/D9VK/kosmickrisp/source-lock.json`. ROMetal — its d3d9.dll and,
+# for the client's DirectX 7 renderer, its ddraw.dll — is built from this
+# repository (Renderer/Makefile) with the same mingw-w64 and Xcode's Metal
+# compiler, which from Xcode 26 is a separate download. The runtime already carries MoltenVK,
 # KosmicKrisp and the Vulkan loader, so none of them is built here. Nothing
 # else is fetched. It also has to carry the macOS 26 SDK or newer;
 # `build.sh` refuses an older one.

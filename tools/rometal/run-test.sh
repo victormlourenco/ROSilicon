@@ -4,6 +4,8 @@
 #     run-test.sh                  build ffptest.exe and run it
 #     run-test.sh --prefix PATH    use (and keep) this Wine prefix
 #     run-test.sh --ex             through Direct3DCreate9Ex, as Ragexe does
+#     run-test.sh --dx7            the DirectX 7 test (Renderer/test/dx7test.cpp)
+#                                  against ROMetal's ddraw.dll instead
 #
 # The test is a 32-bit D3D9 client of its own — never the game, which is not
 # to be started from scripts — drawing what Ragnarok draws and checking the
@@ -18,6 +20,7 @@ RUNTIME="${WINE_RUNTIME:-$ROOT/.wine-runtime}"
 ROMETAL="${ROMETAL:-$ROOT/.rometal}"
 PREFIX=""
 TEST_ARGS=()
+TEST=ffptest
 
 while [[ $# -gt 0 ]]; do
     case "$1" in
@@ -25,7 +28,8 @@ while [[ $# -gt 0 ]]; do
             [[ $# -ge 2 ]] || { echo "error: --prefix needs a path" >&2; exit 1; }
             PREFIX="$2"; shift 2 ;;
         --ex) TEST_ARGS=(ex); shift ;;
-        *) echo "usage: $(basename "$0") [--prefix PATH] [--ex]" >&2; exit 1 ;;
+        --dx7) TEST=dx7test; shift ;;
+        *) echo "usage: $(basename "$0") [--prefix PATH] [--ex | --dx7]" >&2; exit 1 ;;
     esac
 done
 
@@ -34,8 +38,15 @@ done
 
 WORK="$ROOT/.rometal-build/test"
 mkdir -p "$WORK"
-i686-w64-mingw32-g++ -std=c++17 -O1 -o "$WORK/ffptest.exe" "$ROOT/Renderer/test/ffptest.cpp" \
-    -static -static-libgcc -static-libstdc++ -ld3d9 -lgdi32 -luser32
+if [[ "$TEST" == dx7test ]]; then
+    [[ -f "$ROMETAL/ddraw.dll" ]] || { echo "error: the staged ROMetal has no ddraw.dll (make rometal)" >&2; exit 1; }
+    i686-w64-mingw32-g++ -std=c++17 -O1 -o "$WORK/dx7test.exe" "$ROOT/Renderer/test/dx7test.cpp" \
+        -static -static-libgcc -static-libstdc++ -lddraw -ldxguid -lgdi32 -luser32
+    cp "$ROMETAL/ddraw.dll" "$WORK/ddraw.dll"
+else
+    i686-w64-mingw32-g++ -std=c++17 -O1 -o "$WORK/ffptest.exe" "$ROOT/Renderer/test/ffptest.cpp" \
+        -static -static-libgcc -static-libstdc++ -ld3d9 -lgdi32 -luser32
+fi
 cp "$ROMETAL/d3d9.dll" "$WORK/d3d9.dll"
 
 if [[ -z "$PREFIX" ]]; then
@@ -43,7 +54,7 @@ if [[ -z "$PREFIX" ]]; then
 fi
 export WINEPREFIX="$PREFIX"
 export WINEDEBUG="${WINEDEBUG:--all}"
-export WINEDLLOVERRIDES="d3d9=n,b"
+export WINEDLLOVERRIDES="d3d9=n,b;ddraw=n,b"
 export WINEDLLPATH="$ROMETAL/wine"
 export DYLD_LIBRARY_PATH="$RUNTIME/lib/external${DYLD_LIBRARY_PATH:+:$DYLD_LIBRARY_PATH}"
 export PATH="$RUNTIME/bin:$PATH"
@@ -58,10 +69,10 @@ fi
 # the launcher links this one on every ROMetal launch, and so does this.
 ln -sf "$ROMETAL/wine/i386-windows/rometal.dll" "$WINEPREFIX/drive_c/windows/syswow64/rometal.dll"
 
-echo "==> ffptest.exe"
+echo "==> $TEST.exe"
 cd "$WORK"
 set +e
-"$RUNTIME/bin/wine" ffptest.exe "${TEST_ARGS[@]+"${TEST_ARGS[@]}"}"
+"$RUNTIME/bin/wine" "$TEST.exe" "${TEST_ARGS[@]+"${TEST_ARGS[@]}"}"
 status=$?
 set -e
 "$RUNTIME/bin/wineserver" -w 2>/dev/null || true

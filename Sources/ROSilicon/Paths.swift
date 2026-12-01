@@ -62,6 +62,11 @@ struct Paths: Sendable {
     /// builtin by name; see `GameRunner.prepare()`.
     var rometalBridgeLink: URL { syswow64.appending(path: "rometal.dll") }
 
+    /// Where ROMetal's DirectDraw is linked into the prefix for a ROMetal
+    /// run, over the placeholder wineboot wrote for Wine's own; see
+    /// `GameRunner.prepare()`.
+    var ddrawLink: URL { syswow64.appending(path: "ddraw.dll") }
+
     /// Where versions up to 0.2.0 put that link, beside Ragexe.exe. Windows
     /// searches the program's own folder first, so one left there would still
     /// be the d3d9.dll the client loads; `prepare()` clears it.
@@ -128,6 +133,18 @@ struct Paths: Sendable {
     /// ROMetal's `d3d9.dll` — a whole Direct3D 9, so it replaces DXVK rather
     /// than sitting beside it.
     static var rometalDLL: URL { rometalFolder.appending(path: "d3d9.dll") }
+
+    /// ROMetal's `ddraw.dll`: DirectDraw 7 and Direct3D 7 on the same Metal
+    /// backend, for when the client's own settings pick its DirectX 7
+    /// renderer.
+    static var rometalDDrawDLL: URL { rometalFolder.appending(path: "ddraw.dll") }
+
+    /// Wine's own `ddraw.dll`, the builtin a prefix's placeholder stands for.
+    /// What `prepare()` links back when a run that is not ROMetal's finds
+    /// ROMetal's still in place.
+    static var wineDDrawDLL: URL {
+        bundledWineRoot.appending(path: "lib/wine/i386-windows/ddraw.dll")
+    }
 
     /// ROMetal's unixlib, where Metal actually is, inside the bundled Wine
     /// tree beside the `i386-windows/rometal.dll` it belongs to. `build.sh`

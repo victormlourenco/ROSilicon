@@ -46,12 +46,8 @@ KOSMICKRISP_DYLIB := $(KOSMICKRISP)/libvulkan_kosmickrisp.dylib
 KOSMICKRISP_SRC   := tools/kosmickrisp/build.sh Packaging/KosmicKrisp/source-lock.json \
                      $(wildcard Packaging/KosmicKrisp/patches/*.patch)
 
-# ROMetal, the Direct3D 9 renderer in Renderer/. Built from this repository in
-# seconds, so it is an ordinary file target: rebuilt when a source changes.
-ROMETAL_DLL := $(ROMETAL)/d3d9.dll
-ROMETAL_SRC := tools/rometal/build.sh tools/rometal/make-builtin.py tools/rometal/validate.sh \
-               $(wildcard Renderer/include/*.h Renderer/bridge/*.c Renderer/unix/*.m Renderer/unix/*.metal \
-                          Renderer/d3d9/*.h Renderer/d3d9/*.cpp Renderer/d3d9/*.def)
+# ROMetal, the renderer in Renderer/. Built from this repository in seconds by
+# Renderer/Makefile, which rebuilds it when a source changes.
 
 # build.sh reads these out of the environment; unset and empty both mean "here".
 export APP_OUT WINE_RUNTIME STEAM_STUB D9VK ROMETAL
@@ -122,7 +118,7 @@ help:
 	@echo "  make bundle      check what is built, then the .app and the .dmg"
 	@echo "  make dxvk        build DXVK's d3d9.dll, one per Vulkan driver, into .d9vk"
 	@echo "  make kosmickrisp build the Vulkan loader and KosmicKrisp into .kosmickrisp"
-	@echo "  make rometal     build ROMetal, the Direct3D 9 renderer in Renderer/, into .rometal"
+	@echo "  make rometal     build ROMetal (Renderer/, see Renderer/Makefile) into .rometal"
 	@echo "  make runtime     build the Wine runtime from source into .wine-runtime"
 	@echo "  make clean       remove the build products"
 	@echo
@@ -138,7 +134,7 @@ help:
 	@echo "  make release-runtime  publish .wine-runtime as a GitHub release"
 	@echo "  make update-moltenvk  move the MoltenVK pin to the latest release"
 	@echo "  make steam-stub  build the Steam stub into .steam-stub"
-	@echo "  make rometal-test  run ROMetal's pixel test under the Wine runtime"
+	@echo "  make rometal-test  run ROMetal's pixel tests (D3D9 and DX7) under the Wine runtime"
 	@echo "  make rometal-bench time ROMetal against DXVK on a Ragnarok-shaped load"
 	@echo "  make <name>-toolchain  install what that build needs, with Homebrew"
 	@echo "                   (steam-stub, dxvk, kosmickrisp)"
@@ -230,28 +226,28 @@ dxvk-toolchain:
 
 d9vk-toolchain: dxvk-toolchain
 
-# ROMetal: d3d9.dll, its bridge rometal.dll and the Metal unixlib rometal.so,
-# all from Renderer/. A couple of seconds, and nothing to clone.
-$(ROMETAL_DLL): $(ROMETAL_SRC)
-	@tools/rometal/build.sh --output "$(ROMETAL)"
+# ROMetal: d3d9.dll and ddraw.dll (the client's DirectX 9 and DirectX 7
+# renderers), their bridge rometal.dll and the Metal unixlib rometal.so, all
+# from Renderer/, whose own Makefile builds and tests it. A couple of
+# seconds, and nothing to clone. Always handed to it: it decides what is
+# out of date.
+rometal:
+	@$(MAKE) --no-print-directory -C Renderer ROMETAL="$(ROMETAL)"
 
-rometal: $(ROMETAL_DLL)
+# Its own test clients, never the game: they draw what Ragnarok draws and
+# check the pixels they read back. Needs .wine-runtime.
+rometal-test:
+	@$(MAKE) --no-print-directory -C Renderer test ROMETAL="$(ROMETAL)"
 
-# Its own test client, never the game: draws what Ragnarok draws and checks
-# the pixels it reads back. Needs .wine-runtime.
-rometal-test: $(ROMETAL_DLL)
-	@tools/rometal/run-test.sh
-	@tools/rometal/run-test.sh --ex
-
-rometal-bench: $(ROMETAL_DLL)
-	@tools/rometal/run-bench.sh
+rometal-bench:
+	@$(MAKE) --no-print-directory -C Renderer bench ROMETAL="$(ROMETAL)"
 
 validate_d9vk:
 	@tools/d9vk/validate.sh --d9vk "$(D9VK)"
 	@tools/d9vk/validate.sh --d9vk "$(D9VK)/kosmickrisp"
 
 validate_rometal:
-	@tools/rometal/validate.sh --rometal "$(ROMETAL)"
+	@$(MAKE) --no-print-directory -C Renderer validate ROMETAL="$(ROMETAL)"
 
 # The Vulkan loader and KosmicKrisp, x86_64, from the Mesa and Khronos sources
 # Packaging/KosmicKrisp/source-lock.json pins. They are runtime inputs rather
@@ -274,4 +270,4 @@ kosmickrisp-toolchain:
 # them rather than failing on their absence. Building DXVK here is what keeps a
 # release off the checked-in fallback that an ordinary `make` is allowed to use.
 bundle: validate_wine_runtime $(STEAM_STUB_EXE) validate_steam_stub \
-        $(D9VK_DLL) $(D9VK_KK_DLL) validate_d9vk $(ROMETAL_DLL) validate_rometal dmg
+        $(D9VK_DLL) $(D9VK_KK_DLL) validate_d9vk rometal validate_rometal dmg

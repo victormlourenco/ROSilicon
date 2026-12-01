@@ -1,0 +1,19 @@
+# What appears in Renderer/ while working on ROMetal. The build itself stages
+# outside it, at the repository root (.rometal/, .rometal-build/), which the
+# root .gitignore covers.
+
+# clangd: a compilation database and its index, for editors
+compile_commands.json
+.cache/
+.clangd
+
+# A piece compiled by hand rather than by make: objects, the shaders'
+# intermediates, and the DLLs, unixlib and test clients themselves
+*.o
+*.air
+*.metallib
+ffp_metallib.h
+*.dll
+*.so
+*.exe
+*.dSYM/

@@ -58,7 +58,7 @@ fi
 BUILD="$ROOT/.rometal-build"
 # Only this script's own outputs: the test prefix and benchmark folders live
 # beside them and take a while to recreate.
-rm -rf "$BUILD/pe" "$BUILD/ffp.air" "$BUILD/ffp.metallib" "$BUILD/ffp_metallib.h"
+rm -rf "$BUILD/pe" "$BUILD/pe-ddraw" "$BUILD/ffp.air" "$BUILD/ffp.metallib" "$BUILD/ffp_metallib.h"
 mkdir -p "$BUILD/pe" "$OUT/wine/i386-windows" "$OUT/wine/x86_64-unix"
 
 if [[ "$DEBUG" == 1 ]]; then
@@ -117,8 +117,28 @@ i686-w64-mingw32-g++ -shared -o "$OUT/d3d9.dll" "${objects[@]}" "$SRC/d3d9/d3d9.
     -static -static-libgcc -static-libstdc++ -Wl,--enable-stdcall-fixup -Wl,--kill-at \
     -lgdi32 -luser32 -ldxguid -luuid
 
+echo "==> ddraw.dll (i686)"
+# DirectDraw 7 and Direct3D 7, for the client's DirectX 7 renderer, on the
+# same Direct3D 9 device: Renderer/d3d9 compiled in again (its exports
+# aside), reached from Renderer/ddraw through r9bridge.h. Its own copy, not
+# a dependency on d3d9.dll: the client loads one or the other's device,
+# never both, and this way neither DLL has to find the other.
+mkdir -p "$BUILD/pe-ddraw"
+ddraw_objects=()
+for object in "${objects[@]}"; do
+    [[ "$(basename "$object")" == main.o ]] || ddraw_objects+=("$object")
+done
+for source in "$SRC"/ddraw/*.cpp; do
+    object="$BUILD/pe-ddraw/$(basename "${source%.cpp}").o"
+    i686-w64-mingw32-g++ "${CXXFLAGS[@]}" -c "$source" -o "$object"
+    ddraw_objects+=("$object")
+done
+i686-w64-mingw32-g++ -shared -o "$OUT/ddraw.dll" "${ddraw_objects[@]}" "$SRC/ddraw/ddraw.def" \
+    -static -static-libgcc -static-libstdc++ -Wl,--enable-stdcall-fixup -Wl,--kill-at \
+    -lgdi32 -luser32 -ldxguid -luuid
+
 if [[ "$DEBUG" == 0 ]]; then
-    i686-w64-mingw32-strip "$OUT/d3d9.dll" "$OUT/wine/i386-windows/rometal.dll"
+    i686-w64-mingw32-strip "$OUT/d3d9.dll" "$OUT/ddraw.dll" "$OUT/wine/i386-windows/rometal.dll"
 fi
 
 "$HERE/validate.sh" --rometal "$OUT"

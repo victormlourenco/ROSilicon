@@ -261,6 +261,17 @@ struct GameRunner: Sendable {
         } else {
             Self.removeStaleLink(at: paths.rometalBridgeLink)
         }
+        // ROMetal's DirectDraw, for when the client's graphics settings pick
+        // its DirectX 7 renderer, goes over the placeholder wineboot wrote
+        // for Wine's own, with the override that loads it. Any other run puts
+        // Wine's back where it finds ROMetal's: a link to the builtin the
+        // placeholder stood for, which Wine loads the way it loads the
+        // placeholder.
+        if backend == .rometal, D3D9Backend.isROMetalDDrawBundled {
+            try Self.link(Paths.rometalDDrawDLL, at: paths.ddrawLink)
+        } else {
+            try Self.restoreWineDLL(Paths.wineDDrawDLL, replacing: Paths.rometalDDrawDLL, at: paths.ddrawLink)
+        }
         try Self.link(Paths.steamStub, at: steamExe)
         return steamExe
     }
@@ -273,6 +284,24 @@ struct GameRunner: Sendable {
         let fm = FileManager.default
         guard (try? fm.destinationOfSymbolicLink(atPath: location.path)) != nil else { return }
         try? fm.removeItem(at: location)
+    }
+
+    /// Puts Wine's own DLL back where a ROMetal run linked its own: when the
+    /// link at `location` points at `ours` — any app's copy of it, so one
+    /// left by an app that has since moved counts too — it is replaced by
+    /// one to Wine's `builtin`. Anything else there (wineboot's placeholder,
+    /// a link already put back) is left as it is.
+    static func restoreWineDLL(_ builtin: URL, replacing ours: URL, at location: URL) throws {
+        let fm = FileManager.default
+        let suffix = "/" + ours.deletingLastPathComponent().lastPathComponent + "/" + ours.lastPathComponent
+        guard let target = try? fm.destinationOfSymbolicLink(atPath: location.path),
+              target.hasSuffix(suffix)
+        else { return }
+        if fm.fileExists(atPath: builtin.path) {
+            try link(builtin, at: location)
+        } else {
+            try fm.removeItem(at: location)
+        }
     }
 
     /// `ln -sfn`: replace whatever is there with a symlink — unless it already

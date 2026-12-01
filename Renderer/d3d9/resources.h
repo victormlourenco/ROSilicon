@@ -86,6 +86,9 @@ public:
     bool Readback();
     // Marks the system copy as stale: the GPU has newer contents.
     void InvalidateSystemCopy() { m_systemStale = true; }
+    // Whether the system copy is behind the GPU: always for a render target,
+    // whose draws never reach it, and for anything copied into on the GPU.
+    bool SystemStale() const { return m_gpuId && (m_systemStale || IsRenderTarget()); }
 
 private:
     Device *m_device;

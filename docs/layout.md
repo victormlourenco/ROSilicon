@@ -15,12 +15,15 @@ tools/steam-stub/        the Steam stub's source, and the scripts around it
 tools/d9vk/              build and validate DXVK's d3d9.dll
 tools/kosmickrisp/       build the x86_64 Vulkan loader and KosmicKrisp
 tools/rometal/           build, validate, test and benchmark ROMetal
-Renderer/                ROMetal, Direct3D 9 straight onto Metal; see docs/rometal.md
+Renderer/                ROMetal, Direct3D 9 and 7 straight onto Metal; see Renderer/docs
+  Makefile               builds, tests and benchmarks it (`make rometal*` come here)
+  docs/                  how it works, its settings, DirectX 7, what it implements
   include/               the wire protocol both sides share
   d3d9/                  d3d9.dll, the i686 PE the client loads
+  ddraw/                 ddraw.dll, DirectDraw 7 / Direct3D 7 on d3d9/'s device
   bridge/                rometal.dll, the Wine builtin that reaches the unixlib
   unix/                  rometal.so and the shaders: Metal, on Wine's unix side
-  test/                  the pixel test and the benchmark
+  test/                  the pixel tests (D3D9, DirectX 7) and the benchmark
 tools/publish-wiki.sh    copies wiki/ to the GitHub wiki
 wiki/                    the wiki's pages, as files; see wiki/README.md
 .wine-runtime/           the Wine tree the app ships (gitignored, `make restore`)
