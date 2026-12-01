@@ -2300,6 +2300,9 @@ static void cmd_stretch_rect(const romtl_cmd_stretch_rect *c)
     if (sw <= 0 || sh <= 0 || dw <= 0 || dh <= 0) return;
     dst->content_version++;
     if (sw == dw && sh == dh && src->scale == dst->scale && src->texture.pixelFormat == dst->texture.pixelFormat) {
+        /* A clear still waiting for the target's next pass would land after
+         * the copy and wipe it (or be missing from the source): run it first. */
+        if (pending_clear) { ensure_render(); end_render_for(BREAK_BLIT); }
         id<MTLBlitCommandEncoder> b = ensure_blit();
         uint32_t k = src->scale;
         [b copyFromTexture:src->texture sourceSlice:c->src_face sourceLevel:c->src_level
