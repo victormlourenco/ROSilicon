@@ -5,10 +5,11 @@ import Testing
 @Suite(.timeLimit(.minutes(1)))
 struct D3D9BackendTests {
 
-    /// Nobody gets ROMetal without asking for it. It is the experimental half
-    /// of the picker: it plays the client, but on one Mac so far.
-    @Test func dxvkIsTheDefault() {
-        #expect(D3D9Backend.default == .dxvk)
+    /// ROMetal is what a run gets unless the menu says otherwise, and DXVK
+    /// is what it gets where ROMetal was not built in.
+    @Test func rometalIsTheDefaultAndDXVKTheFallback() {
+        #expect(D3D9Backend.default == .rometal)
+        #expect(D3D9Backend.fallback == .dxvk)
     }
 
     /// The raw values are a stored preference and the value `RO_D3D9_BACKEND`
@@ -27,7 +28,9 @@ struct D3D9BackendTests {
     @Test(.enabled(if: D3D9Backend.override == nil, "RO_D3D9_BACKEND already named one"))
     func rometalIsOnlyEverTheAnswerWhereItWasBuiltIn() {
         #expect(D3D9Backend.rometal.asShipped
-            == (D3D9Backend.isROMetalBundled ? .rometal : .default))
+            == (D3D9Backend.isROMetalBundled ? .rometal : .fallback))
+        #expect(D3D9Backend.default.asShipped
+            == (D3D9Backend.isROMetalBundled ? .rometal : .dxvk))
         #expect(D3D9Backend.dxvk.asShipped == .dxvk)
     }
 

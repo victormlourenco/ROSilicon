@@ -21,8 +21,8 @@
 "menu.client_url" = "Client URL…";
 "menu.metal_hud" = "Show Metal Frame-Rate Overlay";
 "menu.d3d9_backend" = "Direct3D 9 Backend";
-"menu.d3d9_backend.dxvk" = "DXVK (Default)";
-"menu.d3d9_backend.rometal" = "ROMetal (Experimental)";
+"menu.d3d9_backend.dxvk" = "DXVK";
+"menu.d3d9_backend.rometal" = "ROMetal (Default)";
 "menu.rometal_settings" = "ROMetal Settings…";
 "rometal_settings.title" = "ROMetal Settings";
 "rometal_settings.explanation" = "Picture-quality options for the ROMetal backend. They apply the next time you press Play.";
@@ -46,7 +46,7 @@
 "menu.frame_cap.off" = "Off (match the display)";
 "menu.frame_cap.fps" = "%d fps";
 "help.frame_cap" = "Caps how many frames a second the game draws. The game's world moves about 60 times a second, so 60 fps looks almost the same while using less power, keeping the Mac cooler and the battery lasting longer. Camera turns are smoother with no limit.";
-"help.d3d9_backend" = "What turns the game's Direct3D 9 into Metal. DXVK goes through Vulkan; ROMetal is built for Ragnarok and goes straight to Metal, and is experimental. Takes effect the next time you press Play.";
+"help.d3d9_backend" = "What turns the game's Direct3D 9 into Metal. DXVK goes through Vulkan; ROMetal, the default, is built for Ragnarok and goes straight to Metal. Takes effect the next time you press Play.";
 "menu.vulkan_driver" = "Vulkan Driver";
 "menu.vulkan_driver.kosmickrisp" = "KosmicKrisp";
 "menu.vulkan_driver.moltenvk" = "MoltenVK (Default)";

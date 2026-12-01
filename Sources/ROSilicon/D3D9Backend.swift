@@ -2,13 +2,13 @@ import Foundation
 
 /// What turns the client's Direct3D 9 into Metal, chosen behind ⌥.
 ///
-/// DXVK is the one the launcher has always shipped: D3D9 to Vulkan, and a
-/// Vulkan driver — MoltenVK or KosmicKrisp, see ``VulkanDriver`` — from there
-/// to Metal. ROMetal is the alternative, built in this repository
+/// ROMetal, the default, is built in this repository
 /// (`Renderer/`, see Renderer/docs): a Direct3D 9 written for this client
 /// alone — the fixed-function pipeline, thousands of `DrawPrimitiveUP`
 /// sprites — that records the frame and hands it to Metal in one call, with
-/// no Vulkan and no shader compiler in between.
+/// no Vulkan and no shader compiler in between. DXVK is the alternative, and
+/// what the launcher shipped before: D3D9 to Vulkan, and a Vulkan driver —
+/// MoltenVK or KosmicKrisp, see ``VulkanDriver`` — from there to Metal.
 ///
 /// Where ``VulkanDriver`` only has to name a manifest, this one decides which
 /// `d3d9.dll` the prefix links and where Wine looks for builtins, so picking
@@ -19,10 +19,14 @@ enum D3D9Backend: String, CaseIterable, Identifiable, Sendable {
     case dxvk
     case rometal
 
-    /// DXVK, the stack the client has run on longest. ROMetal plays the
-    /// client too, but has only been played on one Mac so far; the menu is
-    /// how it gets tried until it has seen more.
-    static let `default` = D3D9Backend.dxvk
+    /// ROMetal, where the app was built with it: written for this client,
+    /// straight onto Metal, and it runs both of the client's renderers
+    /// (DirectX 9 and DirectX 7). DXVK stays behind ⌥ as the alternative,
+    /// and is what an app without ROMetal runs (see `asShipped`).
+    static let `default` = D3D9Backend.rometal
+
+    /// What runs when ROMetal cannot: DXVK, which every build ships.
+    static let fallback = D3D9Backend.dxvk
 
     /// Names a backend outright, ahead of the menu's choice, for comparing
     /// the two from a terminal.
@@ -47,8 +51,8 @@ enum D3D9Backend: String, CaseIterable, Identifiable, Sendable {
             && fm.fileExists(atPath: Paths.rometalUnixlib.path)
     }
 
-    /// What the choice amounts to in this app — DXVK whatever the preferences
-    /// remember when ROMetal was not built in, and `RO_D3D9_BACKEND` ahead of
+    /// What the choice amounts to in this app — DXVK, the fallback, whatever
+    /// the preferences remember when ROMetal was not built in, and `RO_D3D9_BACKEND` ahead of
     /// both. What rules ROMetal out is the build, not the Mac.
     ///
     /// Every run resolves the backend here, so this is the one place that has
@@ -56,7 +60,7 @@ enum D3D9Backend: String, CaseIterable, Identifiable, Sendable {
     var asShipped: D3D9Backend {
         let requested = Self.override ?? self
         guard requested == .rometal else { return requested }
-        return Self.isROMetalBundled ? .rometal : .default
+        return Self.isROMetalBundled ? .rometal : .fallback
     }
 
     var id: String { rawValue }

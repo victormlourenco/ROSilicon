@@ -5,11 +5,12 @@ client's Direct3D 9, and its Direct3D 7 for the client's other renderer,
 straight into Metal: no Vulkan, no SPIR-V, no shader compiler at run time.
 Each frame is recorded into a command stream and handed to Metal in one call.
 
-It is the alternative to [DXVK](../docs/dxvk.md), which goes through Vulkan
-and a Vulkan driver to get to Metal. It is experimental, and DXVK stays the
-default. `make all` and `make bundle` build and validate ROMetal, so a release
-always carries it. A plain `make` ships it when `make rometal` has been run,
-and the launcher's picker hides itself in an app built without it.
+It is the launcher's default. [DXVK](../docs/dxvk.md), which goes through
+Vulkan and a Vulkan driver to get to Metal, is the alternative behind ⌥, and
+what an app built without ROMetal runs. `make all` and `make bundle` build and
+validate ROMetal, so a release always carries it. A plain `make` ships it when
+`make rometal` has been run, and the launcher's picker hides itself in an app
+built without it.
 
 A ROMetal run loads no Vulkan driver at all. Wine would otherwise still start
 MoltenVK for its own GPU enumeration behind the client's DirectDraw, which is
