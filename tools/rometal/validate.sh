@@ -8,7 +8,8 @@
 #
 #   * The machine each piece is for. A piece built for the wrong one loads
 #     nowhere, and the client then has no Direct3D at all.
-#   * That d3d9.dll exports what the client resolves.
+#   * That d3d9.dll and ddraw.dll export what the client's DirectX 9 and
+#     DirectX 7 renderers resolve.
 #   * That rometal.dll carries Wine's builtin marker. Without it Wine loads it
 #     as a native DLL and never looks for rometal.so, so the bridge has no unix
 #     side and Direct3DCreate9 returns NULL.
@@ -38,6 +39,7 @@ done
 
 expected=(
     "d3d9.dll"$'\t'"*PE32 executable*DLL*80386*"
+    "ddraw.dll"$'\t'"*PE32 executable*DLL*80386*"
     "wine/i386-windows/rometal.dll"$'\t'"*PE32 executable*DLL*80386*"
     "wine/x86_64-unix/rometal.so"$'\t'"*Mach-O*64-bit*x86_64*"
 )
@@ -57,7 +59,7 @@ for entry in "${expected[@]}"; do
 done
 
 # Exports, read out of the PE export table without a Windows toolchain.
-python3 - "$rometal/d3d9.dll" "$rometal/wine/i386-windows/rometal.dll" <<'EOF'
+python3 - "$rometal/d3d9.dll" "$rometal/wine/i386-windows/rometal.dll" "$rometal/ddraw.dll" <<'EOF'
 import struct, sys
 
 def exports(path):
@@ -99,7 +101,13 @@ if "rometal_call" not in bridge:
     sys.exit("rometal.dll does not export rometal_call")
 if data[0x40:0x50] != b"Wine builtin DLL":
     sys.exit("rometal.dll has no Wine builtin marker; run tools/rometal/make-builtin.py on it")
-print("    d3d9.dll exports %d entry points; rometal.dll is a Wine builtin" % len(d3d9))
+ddraw, _ = exports(sys.argv[3])
+needed = {"DirectDrawCreateEx", "DirectDrawCreate", "DirectDrawEnumerateExA", "DirectDrawEnumerateA",
+          "DirectDrawCreateClipper"}
+missing = needed - ddraw
+if missing:
+    sys.exit("ddraw.dll does not export " + ", ".join(sorted(missing)))
+print("    d3d9.dll exports %d entry points, ddraw.dll %d; rometal.dll is a Wine builtin" % (len(d3d9), len(ddraw)))
 EOF
 
 for symbol in ___wine_unix_call_funcs ___wine_unix_call_wow64_funcs; do

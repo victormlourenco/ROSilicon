@@ -156,6 +156,10 @@ if [[ "$HAVE_ROMETAL" == 1 ]]; then
     mkdir -p "$APP/Contents/Resources/rometal"
     ditto "$ROMETAL/d3d9.dll" "$APP/Contents/Resources/rometal/d3d9.dll"
     echo "    rometal/d3d9.dll: $ROMETAL/d3d9.dll"
+    # DirectDraw 7 / Direct3D 7, for the client's DirectX 7 renderer, on the
+    # same Metal backend.
+    ditto "$ROMETAL/ddraw.dll" "$APP/Contents/Resources/rometal/ddraw.dll"
+    echo "    rometal/ddraw.dll: $ROMETAL/ddraw.dll"
 fi
 cp "$STEAM_STUB_EXE" "$APP/Contents/Resources/steam_stub.exe"
 install -m 0755 "$X87_SIDECAR" "$APP/Contents/Resources/x87sidecar"

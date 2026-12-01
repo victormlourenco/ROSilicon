@@ -77,6 +77,40 @@ struct PrefixLinkTests {
         GameRunner.removeStaleLink(at: scratch.url.appending(path: "game/d3d9.dll"))
     }
 
+    /// A run that is not ROMetal's finds ROMetal's ddraw.dll linked into the
+    /// prefix — from an app that has since moved, even — and links Wine's
+    /// own back in its place.
+    @Test func ourDDrawIsReplacedByWinesOwn() throws {
+        let scratch = try TemporaryDirectory()
+        let builtin = try scratch.write(Data("wine".utf8), to: "wine/lib/wine/i386-windows/ddraw.dll")
+        let ours = scratch.url.appending(path: "app/rometal/ddraw.dll")
+        let location = try scratch.makeDirectory("syswow64").appending(path: "ddraw.dll")
+        let movedApp = scratch.url.appending(path: "old-app/rometal/ddraw.dll")
+        try FileManager.default.createSymbolicLink(at: location, withDestinationURL: movedApp)
+
+        try GameRunner.restoreWineDLL(builtin, replacing: ours, at: location)
+
+        #expect(try destination(of: location) == builtin.path)
+    }
+
+    /// wineboot's placeholder is Wine's own already, and a link that is not
+    /// ROMetal's is not the launcher's to touch.
+    @Test func anythingButOurDDrawIsLeftAlone() throws {
+        let scratch = try TemporaryDirectory()
+        let builtin = try scratch.write(Data("wine".utf8), to: "wine/ddraw.dll")
+        let ours = scratch.url.appending(path: "app/rometal/ddraw.dll")
+        let placeholder = try scratch.write(Data("placeholder".utf8), to: "syswow64/ddraw.dll")
+        let theirsTarget = try scratch.write(Data("theirs".utf8), to: "elsewhere/ddraw.dll")
+        let theirs = scratch.url.appending(path: "syswow64/other.dll")
+        try FileManager.default.createSymbolicLink(at: theirs, withDestinationURL: theirsTarget)
+
+        try GameRunner.restoreWineDLL(builtin, replacing: ours, at: placeholder)
+        try GameRunner.restoreWineDLL(builtin, replacing: ours, at: theirs)
+
+        #expect(try Data(contentsOf: placeholder) == Data("placeholder".utf8))
+        #expect(try destination(of: theirs) == theirsTarget.path)
+    }
+
     private func destination(of link: URL) throws -> String {
         try FileManager.default.destinationOfSymbolicLink(atPath: link.path)
     }

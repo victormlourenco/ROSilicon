@@ -84,8 +84,9 @@ enum D3D9Backend: String, CaseIterable, Identifiable, Sendable {
     /// top of `Paths.wineEnvironment`, which names a driver for every run.
     ///
     /// ROMetal needs no Vulkan at all, but Wine still loads a driver for its
-    /// own reasons — enumerating the GPU behind the client's DirectDraw, for
-    /// one — and starting MoltenVK there buys nothing. So a ROMetal run tells
+    /// own reasons — enumerating the GPU behind Wine's DirectDraw, when an
+    /// app without ROMetal's runs, for one — and starting MoltenVK there buys
+    /// nothing. So a ROMetal run tells
     /// the loader to load no driver, rather than only unnaming one: with no
     /// driver named, the loader would go looking in its default places and
     /// could find a system-installed one. Wine's DirectDraw and adapter
@@ -96,10 +97,22 @@ enum D3D9Backend: String, CaseIterable, Identifiable, Sendable {
         environment["VK_LOADER_DRIVERS_DISABLE"] = "*"
     }
 
+    /// Whether this ROMetal also carries its DirectDraw, `ddraw.dll`: what
+    /// the client's DirectX 7 renderer runs on. Every ROMetal build stages
+    /// one; an app assembled from an older staging has none, and its
+    /// DirectX 7 renderer stays on Wine's.
+    static var isROMetalDDrawBundled: Bool {
+        FileManager.default.fileExists(atPath: Paths.rometalDDrawDLL.path)
+    }
+
     /// What `WINEDLLOVERRIDES` has to say for this backend: `d3d9=n,b`, the
     /// native-first override that gets the linked DLL loaded in place of
-    /// Wine's own D3D9, for both. ROMetal's bridge, `rometal.dll`, needs no
-    /// override: no Wine carries one, so the builtin `build.sh` put in the
-    /// bundled tree is the only one there is.
-    var dllOverrides: String { "d3d9=n,b" }
+    /// Wine's own D3D9, for both. ROMetal adds `ddraw=n,b` for its DirectDraw,
+    /// which the client's DirectX 7 renderer uses instead of its Direct3D 9
+    /// when its graphics settings say so. ROMetal's bridge, `rometal.dll`,
+    /// needs no override: no Wine carries one, so the builtin `build.sh` put
+    /// in the bundled tree is the only one there is.
+    var dllOverrides: String {
+        self == .rometal && Self.isROMetalDDrawBundled ? "d3d9=n,b;ddraw=n,b" : "d3d9=n,b"
+    }
 }

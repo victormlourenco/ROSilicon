@@ -51,7 +51,8 @@ KOSMICKRISP_SRC   := tools/kosmickrisp/build.sh Packaging/KosmicKrisp/source-loc
 ROMETAL_DLL := $(ROMETAL)/d3d9.dll
 ROMETAL_SRC := tools/rometal/build.sh tools/rometal/make-builtin.py tools/rometal/validate.sh \
                $(wildcard Renderer/include/*.h Renderer/bridge/*.c Renderer/unix/*.m Renderer/unix/*.metal \
-                          Renderer/d3d9/*.h Renderer/d3d9/*.cpp Renderer/d3d9/*.def)
+                          Renderer/d3d9/*.h Renderer/d3d9/*.cpp Renderer/d3d9/*.def \
+                          Renderer/ddraw/*.h Renderer/ddraw/*.cpp Renderer/ddraw/*.def)
 
 # build.sh reads these out of the environment; unset and empty both mean "here".
 export APP_OUT WINE_RUNTIME STEAM_STUB D9VK ROMETAL
@@ -230,8 +231,9 @@ dxvk-toolchain:
 
 d9vk-toolchain: dxvk-toolchain
 
-# ROMetal: d3d9.dll, its bridge rometal.dll and the Metal unixlib rometal.so,
-# all from Renderer/. A couple of seconds, and nothing to clone.
+# ROMetal: d3d9.dll and ddraw.dll (the client's DirectX 9 and DirectX 7
+# renderers), their bridge rometal.dll and the Metal unixlib rometal.so, all
+# from Renderer/. A couple of seconds, and nothing to clone.
 $(ROMETAL_DLL): $(ROMETAL_SRC)
 	@tools/rometal/build.sh --output "$(ROMETAL)"
 
@@ -242,6 +244,7 @@ rometal: $(ROMETAL_DLL)
 rometal-test: $(ROMETAL_DLL)
 	@tools/rometal/run-test.sh
 	@tools/rometal/run-test.sh --ex
+	@tools/rometal/run-test.sh --dx7
 
 rometal-bench: $(ROMETAL_DLL)
 	@tools/rometal/run-bench.sh

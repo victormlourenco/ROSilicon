@@ -1,0 +1,22 @@
+LIBRARY ddraw.dll
+EXPORTS
+  AcquireDDThreadLock
+  D3DParseUnknownCommand
+  DDInternalLock
+  DDInternalUnlock
+  DirectDrawCreate
+  DirectDrawCreateClipper
+  DirectDrawCreateEx
+  DirectDrawEnumerateA
+  DirectDrawEnumerateExA
+  DirectDrawEnumerateExW
+  DirectDrawEnumerateW
+  DllCanUnloadNow PRIVATE
+  DllGetClassObject PRIVATE
+  DllRegisterServer PRIVATE
+  DllUnregisterServer PRIVATE
+  GetDDSurfaceLocal
+  GetSurfaceFromDC
+  RegisterSpecialCase
+  ReleaseDDThreadLock
+  SetAppCompatData
