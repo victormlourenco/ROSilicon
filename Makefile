@@ -63,7 +63,7 @@ export APP_OUT WINE_RUNTIME STEAM_STUB D9VK ROMETAL X87SIDECAR
         release-runtime bundle steam-stub steam-stub-toolchain \
         validate_d9vk dxvk dxvk-toolchain d9vk d9vk-toolchain \
         kosmickrisp kosmickrisp-toolchain rometal rometal-test rometal-bench validate_rometal \
-        x87sidecar x87sidecar-toolchain validate_x87sidecar
+        x87sidecar x87sidecar-toolchain x87sidecar-test validate_x87sidecar
 
 # Everything the app can ship, then the app and the disk image holding it.
 #
@@ -246,6 +246,11 @@ x87sidecar: $(X87SIDECAR_BIN)
 # Installs CMake and Ninja with Homebrew, then builds.
 x87sidecar-toolchain:
 	@tools/x87sidecar/build.sh --install --output "$(X87SIDECAR_BIN)"
+
+# The hot-pages patch against the Rosetta of this Mac: the places it hooks, on
+# the runtime and on altered copies, then a run with and without it.
+x87sidecar-test:
+	@tools/x87sidecar/build.sh --test --output "$(X87SIDECAR_BIN)"
 
 validate_x87sidecar:
 	@tools/x87sidecar/validate.sh --sidecar "$(X87SIDECAR_BIN)"

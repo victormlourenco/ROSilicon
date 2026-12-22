@@ -49,10 +49,14 @@ option to x87sidecar, `X87_JIT_HOT_PAGES`, that the launcher sets to `1` when it
 starts the game. It counts the write faults of each page that touched no
 translated code, and after 4096 of them in a row leaves the page writable.
 
-- **It knows one Rosetta**, macOS 27.3.1's (26C91), by the SHA-256 of
-  `/usr/libexec/rosetta/runtime`. On any other the option turns itself off and
-  the client hangs as before. The offsets are in `namespace hotpages` in
-  `rosetta_loader/src/main.cpp`, and the hooks in `tools/hotpages/hot_pages.s`.
+- **It finds its places by structure, not by offset**, so it is not tied to one
+  macOS: a function's own name in its assert, a system call wrapper, and the
+  calls between them (`rosetta_loader/src/hot_pages.cpp`). Every step has to
+  match exactly once. When one does not, the option turns itself off and the
+  client hangs as before. `x87sidecar --probe` has a `hot JIT pages` line that
+  says which, and `make x87sidecar-test` tries it on this Mac's Rosetta.
+  Played on macOS 27.3.1; the *x87sidecar* workflow runs the same test on the
+  other versions GitHub has.
 - **It needs x87sidecar.** With rosettax87_jit or no hook, nothing changes.
 - **Code rewritten in a page already left writable keeps running its old
   translation.** Nothing in the client is known to do that, but only short

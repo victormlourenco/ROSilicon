@@ -11,6 +11,7 @@
 #     build.sh --output PATH   write the binary to PATH instead
 #     build.sh --src PATH      reuse a checkout, taken as already patched
 #     build.sh --install       install CMake and Ninja with Homebrew first
+#     build.sh --test          also test the hot-pages patch on this Mac's Rosetta
 set -euo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -18,6 +19,7 @@ ROOT="$(cd "$HERE/../.." && pwd)"
 LOCK="$ROOT/Packaging/X87Sidecar/source-lock.json"
 OUTPUT="$ROOT/.x87sidecar/x87sidecar"
 SRC=""
+TEST=0
 
 while [[ $# -gt 0 ]]; do
     case "$1" in
@@ -28,7 +30,8 @@ while [[ $# -gt 0 ]]; do
             [[ $# -ge 2 ]] || { echo "error: --src needs a path" >&2; exit 1; }
             SRC="$2"; shift 2 ;;
         --install) brew install cmake ninja; shift ;;
-        *) echo "usage: $(basename "$0") [--output PATH] [--src PATH] [--install]" >&2; exit 1 ;;
+        --test) TEST=1; shift ;;
+        *) echo "usage: $(basename "$0") [--output PATH] [--src PATH] [--install] [--test]" >&2; exit 1 ;;
     esac
 done
 
@@ -67,9 +70,20 @@ fi
 
 echo "==> building (release)"
 log="$WORK/build.log"
+targets=(x87sidecar)
+[[ "$TEST" == 0 ]] || targets+=(test_hot_pages test_jit_hot_page_x86_64)
 { cmake -S "$SRC" -B "$WORK/build" -G Ninja -DCMAKE_BUILD_TYPE=Release \
-    && cmake --build "$WORK/build" --target x87sidecar; } >"$log" 2>&1 \
+    && cmake --build "$WORK/build" --target "${targets[@]}"; } >"$log" 2>&1 \
     || { cat "$log" >&2; exit 1; }
+
+if [[ "$TEST" == 1 ]]; then
+    bin="$WORK/build/bin"
+    echo "==> testing on macOS $(sw_vers -productVersion) ($(sw_vers -buildVersion))"
+    # Where the patch goes in this Rosetta, then whether it does its job.
+    "$bin/test_hot_pages"
+    "$bin/x87sidecar" --cooperative "$bin/tests/test_jit_hot_page" 20000
+    X87_JIT_HOT_PAGES=1 "$bin/x87sidecar" --cooperative "$bin/tests/test_jit_hot_page" 5000000 fast
+fi
 
 # x87sidecar, not x87sidecar_entitled: Wine hands it the task port, so it needs
 # no entitlements. install replaces the file rather than writing into it, which
