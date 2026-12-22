@@ -139,6 +139,8 @@ if [[ -f "$X87_SIDECAR" ]]; then
 else
     X87_SIDECAR="$PKG/Resources/x87sidecar/x87sidecar"
     X87_SIDECAR_ORIGIN="checked in"
+    echo "warning: no x87sidecar in .x87sidecar, using upstream's, which lacks the" >&2
+    echo "         hot-pages patch: the client can hang at startup (make x87sidecar)" >&2
 fi
 # rosettax87_jit, the x87 hook offered instead of x87sidecar behind ⌥. Its
 # loader reads libRuntimeRosettax87 from its own folder, so the two go in

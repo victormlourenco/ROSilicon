@@ -62,6 +62,7 @@ translated code, and after 4096 of them in a row leaves the page writable.
 number replaces the threshold, and `X87_JIT_HOT_PAGES_LOG=/path/to/file` writes
 the page table there every two seconds.
 
-`make x87sidecar` builds the patched sidecar into `.x87sidecar`, and `build.sh`
-prefers it over upstream's release in `Resources/x87sidecar`, which lacks the
-option and ignores the variable. `make bundle` always builds it.
+`make x87sidecar` builds the patched sidecar into `.x87sidecar`, and every make
+target that builds the app does so first. Only `build.sh` run on its own can
+fall back to upstream's release in `Resources/x87sidecar`, which lacks the
+option and ignores the variable; it warns when it does.

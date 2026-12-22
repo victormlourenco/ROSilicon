@@ -90,16 +90,16 @@ all:
 # Note this is not what ./build.sh on its own does — that packs a .dmg too.
 # Laying the disk image out drives the Finder and takes a while, so the bare
 # .app is the default for the edit-build-run loop.
-app: $(STEAM_STUB_EXE)
+app: $(STEAM_STUB_EXE) $(X87SIDECAR_BIN)
 	./build.sh --no-dmg
 
 # The same, minus the Wine runtime: seconds quicker and enough for work on the
 # UI, but the app it builds cannot install.
-app-no-wine: $(STEAM_STUB_EXE)
+app-no-wine: $(STEAM_STUB_EXE) $(X87SIDECAR_BIN)
 	./build.sh --no-dmg --no-wine
 
 # The .app and the .dmg to hand to someone else, named after VERSION.
-dmg: $(STEAM_STUB_EXE)
+dmg: $(STEAM_STUB_EXE) $(X87SIDECAR_BIN)
 	./build.sh
 
 run: app
@@ -235,8 +235,9 @@ dxvk-toolchain:
 d9vk-toolchain: dxvk-toolchain
 
 # x87sidecar with our patches, built into .x87sidecar from the tag
-# Packaging/X87Sidecar/source-lock.json pins. Like DXVK, an ordinary `make` does
-# not ask for it and falls back to upstream's release; `make bundle` does.
+# Packaging/X87Sidecar/source-lock.json pins. Seconds rather than DXVK's minutes, and the
+# client hangs at startup without it, so every app target asks for it. Needs
+# CMake and Ninja (make x87sidecar-toolchain).
 $(X87SIDECAR_BIN): $(X87SIDECAR_SRC)
 	@tools/x87sidecar/build.sh --output "$@"
 
