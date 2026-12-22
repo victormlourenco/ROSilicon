@@ -23,6 +23,10 @@
 # (make kosmickrisp), which make runtime takes until a published runtime has them
 /.kosmickrisp/
 
+# The x87sidecar tools/x87sidecar/build.sh produces (make x87sidecar); without
+# one, build.sh falls back to upstream's release under Resources/x87sidecar
+/.x87sidecar/
+
 # ROMetal as tools/rometal/build.sh stages it (make rometal), and its build and
 # test leftovers. No checked-in fallback: without a staging the app ships
 # without ROMetal

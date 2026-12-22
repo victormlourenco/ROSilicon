@@ -1,0 +1,1083 @@
+diff --git a/rosetta_loader/CMakeLists.txt b/rosetta_loader/CMakeLists.txt
+index deb0d2c..1860202 100644
+--- a/rosetta_loader/CMakeLists.txt
++++ b/rosetta_loader/CMakeLists.txt
+@@ -30,6 +30,7 @@ add_executable(x87sidecar
+     src/main.cpp
+     src/fragment_root.cpp
+     src/guest_pc_map.cpp
++    src/hot_pages.cpp
+     src/macho_loader.cpp
+     src/mach_exception.cpp
+     src/offset_finder.cpp
+diff --git a/rosetta_loader/src/hot_pages.cpp b/rosetta_loader/src/hot_pages.cpp
+new file mode 100644
+index 0000000..8d8feb0
+--- /dev/null
++++ b/rosetta_loader/src/hot_pages.cpp
+@@ -0,0 +1,294 @@
++#include "hot_pages.hpp"
++
++#include <algorithm>
++#include <cstring>
++#include <string_view>
++#include <utility>
++
++#include "macho_loader.hpp"
++
++namespace {
++
++constexpr std::string_view kIterateName = "iterate_fragments_in_x86_interval_holding_lock";
++
++struct Code {
++    const std::vector<std::uint8_t>& image;
++    std::uint64_t begin;
++    std::uint64_t end;
++
++    auto at(std::uint64_t off) const -> std::uint32_t {
++        std::uint32_t v = 0;
++        if (off >= begin && off + 4 <= end) {
++            std::memcpy(&v, image.data() + off, sizeof(v));
++        }
++        return v;
++    }
++    // Target of the `bl` at `off`, or 0.
++    auto call(std::uint64_t off) const -> std::uint64_t {
++        const std::uint32_t insn = at(off);
++        if ((insn & 0xFC000000) != 0x94000000) {
++            return 0;
++        }
++        const auto words = static_cast<std::int32_t>(insn << 6) >> 6;
++        return off + static_cast<std::uint64_t>(static_cast<std::int64_t>(words) * 4);
++    }
++    // Address the instruction at `off` finishes putting in a register: an adr,
++    // or an add whose adrp is right before it. 0 for anything else.
++    auto address(std::uint64_t off) const -> std::uint64_t {
++        const std::uint32_t insn = at(off);
++        const auto imm = [](std::uint32_t i) {
++            const std::uint32_t raw = (((i >> 5) & 0x7FFFF) << 2) | ((i >> 29) & 3);
++            return static_cast<std::int64_t>(static_cast<std::int32_t>(raw << 11) >> 11);
++        };
++        if ((insn & 0x9F000000) == 0x10000000) {
++            return off + static_cast<std::uint64_t>(imm(insn));
++        }
++        const std::uint32_t page = at(off - 4);
++        if ((insn & 0xFFC00000) != 0x91000000 || (page & 0x9F000000) != 0x90000000 ||
++            (page & 31) != ((insn >> 5) & 31)) {
++            return 0;
++        }
++        return ((off - 4) & ~0xFFFULL) + static_cast<std::uint64_t>(imm(page) * 4096) +
++               ((insn >> 10) & 0xFFF);
++    }
++};
++
++constexpr std::uint32_t kRet = 0xD65F03C0;
++constexpr auto movzW(std::uint32_t reg, std::uint32_t value) -> std::uint32_t {
++    return 0x52800000 | (value << 5) | reg;
++}
++
++}  // namespace
++
++auto locateHotPages(const std::vector<std::uint8_t>& image, const HotPageRanges& r,
++                    std::size_t caveSize, std::string& why) -> std::optional<HotPageSites> {
++    const auto fail = [&why](const char* step) {
++        why = step;
++        return std::nullopt;
++    };
++    if (r.textBegin >= r.textEnd || r.textEnd > image.size() || r.cstringEnd > image.size() ||
++        r.cstringBegin >= r.cstringEnd || r.paddingEnd > image.size() ||
++        r.paddingBegin >= r.paddingEnd) {
++        return fail("sections");
++    }
++    const Code code{image, r.textBegin, r.textEnd};
++    HotPageSites s;
++
++    // mov x16, #74; svc #0x80; cset x1, hs; ret
++    for (std::uint64_t o = code.begin; o + 16 <= code.end; o += 4) {
++        if (code.at(o) == 0xD2800950 && code.at(o + 4) == 0xD4001001 &&
++            code.at(o + 8) == 0x9A9F37E1 && code.at(o + 12) == kRet) {
++            if (s.mprotect != 0) {
++                return fail("mprotect wrapper, more than one");
++            }
++            s.mprotect = o;
++        }
++    }
++    if (s.mprotect == 0) {
++        return fail("mprotect wrapper");
++    }
++
++    // The walk names itself in its assert. Its start is the closest address
++    // before that reference which something calls.
++    std::string needle(1, '\0');
++    needle.append(kIterateName).push_back('\0');
++    const auto strings = image.begin() + static_cast<std::ptrdiff_t>(r.cstringBegin);
++    const auto stringsEnd = image.begin() + static_cast<std::ptrdiff_t>(r.cstringEnd);
++    const auto hit = std::search(strings, stringsEnd, needle.begin(), needle.end());
++    if (hit == stringsEnd) {
++        return fail("fragment walk, name");
++    }
++    const auto name = static_cast<std::uint64_t>(hit - image.begin()) + 1;
++    std::uint64_t reference = 0;
++    for (std::uint64_t o = code.begin + 4; o < code.end && reference == 0; o += 4) {
++        if (code.address(o) == name) {
++            reference = o;
++        }
++    }
++    for (std::uint64_t o = code.begin; o < code.end; o += 4) {
++        const std::uint64_t target = code.call(o);
++        if (target >= code.begin && target < reference) {
++            s.iterate = std::max(s.iterate, target);
++        }
++    }
++    if (reference == 0 || s.iterate == 0 || reference - s.iterate > 0x400) {
++        return fail("fragment walk");
++    }
++
++    // In it: w3 picks the tree half (cmp w3, #0), a fragment's end is computed
++    // as ldr xB, [xF, #base]; ldr wE, [xF, #size]; add xE, xB, xE (always with
++    // the same offsets), and the callback's w0 says whether to go on.
++    bool picksHalf = false;
++    bool callsBack = false;
++    for (std::uint64_t o = s.iterate; o < reference; o += 4) {
++        const std::uint32_t a = code.at(o);
++        const std::uint32_t b = code.at(o + 4);
++        const std::uint32_t c = code.at(o + 8);
++        picksHalf = picksHalf || a == 0x7100007F;
++        if ((a & 0xFFFFFC1F) == 0xD63F0000) {  // blr
++            for (std::uint64_t i = 4; i <= 12; i += 4) {
++                callsBack =
++                    callsBack || (code.at(o + i) & 0xFEF8001F) == 0x36000000;  // tb(n)z w0,#0
++            }
++        }
++        if ((a & 0xFFC00000) != 0xF9400000 || (b & 0xFFC00000) != 0xB9400000 ||
++            ((a >> 5) & 31) != ((b >> 5) & 31) ||
++            (c & 0xFFFFFC00) != (0x8B000000 | ((b & 31) << 16)) || ((c >> 5) & 31) != (a & 31)) {
++            continue;
++        }
++        const std::uint32_t base = ((a >> 10) & 0xFFF) * 8;
++        const std::uint32_t size = ((b >> 10) & 0xFFF) * 4;
++        if (s.fragmentSize != 0 && (base != s.fragmentBase || size != s.fragmentSize)) {
++            return fail("fragment layout, ambiguous");
++        }
++        s.fragmentBase = base;
++        s.fragmentSize = size;
++    }
++    if (!picksHalf || !callsBack) {
++        return fail("fragment walk, calling convention");
++    }
++    if (s.fragmentBase == 0 || s.fragmentSize == 0) {
++        return fail("fragment layout");
++    }
++
++    // The write-fault path: and x1, xN, #~0xfff, then the same function called
++    // with w3 = 0 and, after another `and x1, xN`, with w3 = 1.
++    std::uint64_t invalidate = 0;
++    const auto callWithHalf = [&code](std::uint64_t from, std::uint32_t half) {
++        bool set = false;
++        for (std::uint64_t o = from + 4; o <= from + 6 * 4; o += 4) {
++            const std::uint32_t insn = code.at(o);
++            set = set || insn == movzW(3, half);
++            if ((insn & 0xFC000000) == 0x94000000) {
++                return std::pair{set ? code.call(o) : 0, o};
++            }
++        }
++        return std::pair{std::uint64_t{0}, from};
++    };
++    for (std::uint64_t o = code.begin; o < code.end; o += 4) {
++        const std::uint32_t insn = code.at(o);
++        if ((insn & 0xFFFFFC1F) != 0x9274CC01) {
++            continue;
++        }
++        const std::uint32_t reg = (insn >> 5) & 31;
++        const auto [first, at] = callWithHalf(o, 0);
++        if (first == 0 || reg < 19 || reg > 28) {  // must survive the calls
++            continue;
++        }
++        for (std::uint64_t p = at + 4; p <= at + 4 * 4; p += 4) {
++            if (code.at(p) == insn && callWithHalf(p, 1).first == first) {
++                if (s.fault != 0) {
++                    return fail("write-fault path, more than one");
++                }
++                s.fault = o;
++                s.faultRegister = reg;
++                invalidate = first;
++            }
++        }
++    }
++    if (s.fault == 0) {
++        return fail("write-fault path");
++    }
++    // It ends by making the page writable again.
++    bool restores = false;
++    for (std::uint64_t o = s.fault; o < s.fault + 0x200; o += 4) {
++        restores = restores || (code.call(o) == s.mprotect && code.at(o - 4) == movzW(2, 7));
++    }
++    if (!restores) {
++        return fail("write-fault path, mprotect");
++    }
++
++    // The function it calls hands the walk the tree in x0, and w3 untouched.
++    std::uint64_t tree = 0;
++    std::uint64_t walk = 0;
++    for (std::uint64_t o = invalidate; o < invalidate + 0x100 && walk == 0; o += 4) {
++        const std::uint32_t insn = code.at(o);
++        if (code.call(o) != 0) {
++            walk = o;
++        } else if (insn == kRet || insn == movzW(3, 0) || insn == movzW(3, 1) ||
++                   (insn & 0xFFE0FFFF) == 0x2A0003E3) {  // mov w3, wM
++            break;
++        } else if ((insn & 31) == 0 && code.address(o) != 0) {
++            tree = code.address(o);
++        }
++    }
++    if (walk == 0 || code.call(walk) != s.iterate || tree < r.paddingEnd ||
++        tree >= r.paddingEnd + 0x400000 || (tree & 7) != 0) {
++        return fail("fragment tree");
++    }
++    s.tree = tree;
++
++    // Pages are made r-x only on their way to being translated: one function,
++    // each call with a constant w2 = 5 and its failure branched on. The other
++    // callers restore a page (w2 = 7) or pass on what the guest asked for
++    // (mov w2 or x2, xM). A call that is none of these may be one more way to
++    // protect a page, so it is not passed over.
++    for (std::uint64_t o = code.begin + 4; o < code.end; o += 4) {
++        if (code.call(o) != s.mprotect) {
++            continue;
++        }
++        std::uint32_t protection = 0;
++        for (std::uint64_t i = 4; i <= 12 && protection == 0; i += 4) {
++            const std::uint32_t insn = code.at(o - i);
++            if (insn == movzW(2, 5) || insn == movzW(2, 7) || (insn & 0x7FE0FFFF) == 0x2A0003E2) {
++                protection = insn;
++            }
++        }
++        if (protection == 0) {
++            return fail("page protection, unknown caller");
++        }
++        if (protection != movzW(2, 5)) {
++            continue;
++        }
++        if ((code.at(o + 4) & 0xFEF8001F) != 0x36000001) {  // tb(n)z w1, #0
++            return fail("page protection, result");
++        }
++        s.protects.push_back(o);
++    }
++    if (s.protects.empty() || s.protects.size() > 4 ||
++        s.protects.back() - s.protects.front() > 0x400) {
++        return fail("page protection");
++    }
++
++    // Room for the hooks: the last whole 4 KB page of padding, all zero.
++    s.cave = (r.paddingEnd - caveSize) & ~0xFFFULL;
++    if (caveSize > r.paddingEnd - r.paddingBegin || s.cave < r.paddingBegin ||
++        std::any_of(
++            image.begin() + static_cast<std::ptrdiff_t>(s.cave),
++            image.begin() + static_cast<std::ptrdiff_t>(s.cave + caveSize),
++            [](std::uint8_t b) { return b != 0; })) {
++        return fail("free space");
++    }
++    return s;
++}
++
++auto locateHotPagesInFile(const char* path, std::size_t caveSize, std::vector<std::uint8_t>& image,
++                          std::string& why) -> std::optional<HotPageSites> {
++    MachoLoader loader;
++    if (!loader.open(path)) {
++        why = "cannot open the runtime";
++        return std::nullopt;
++    }
++    const auto* text = loader.getSection("__TEXT", "__text");
++    const auto* strings = loader.getSection("__TEXT", "__cstring");
++    const auto* segment = loader.getSegment("__TEXT");
++    if (text == nullptr || strings == nullptr || segment == nullptr || segment->vmaddr != 0 ||
++        segment->fileoff != 0 || segment->filesize != segment->vmsize) {
++        why = "sections";
++        return std::nullopt;
++    }
++    std::uint64_t last = 0;
++    const auto* sections = reinterpret_cast<const section_64*>(segment + 1);
++    for (std::uint32_t i = 0; i < segment->nsects; ++i) {
++        last = std::max(last, sections[i].addr + sections[i].size);
++    }
++    const HotPageRanges ranges{text->offset,
++                               text->offset + text->size,
++                               strings->offset,
++                               strings->offset + strings->size,
++                               last,
++                               segment->vmsize};
++    auto sites = locateHotPages(loader.buffer_, ranges, caveSize, why);
++    image = std::move(loader.buffer_);
++    return sites;
++}
+diff --git a/rosetta_loader/src/hot_pages.hpp b/rosetta_loader/src/hot_pages.hpp
+new file mode 100644
+index 0000000..aa5637b
+--- /dev/null
++++ b/rosetta_loader/src/hot_pages.hpp
+@@ -0,0 +1,37 @@
++#pragma once
++
++#include <cstddef>
++#include <cstdint>
++#include <optional>
++#include <string>
++#include <vector>
++
++// What X87_JIT_HOT_PAGES patches in /usr/libexec/rosetta/runtime, as file
++// offsets (which are also offsets from the live image base). See
++// installHotPages in main.cpp for what it is for.
++struct HotPageSites {
++    std::uint64_t mprotect = 0;           // the svc wrapper, error flag in w1
++    std::uint64_t iterate = 0;            // iterate_fragments_in_x86_interval_holding_lock
++    std::uint64_t tree = 0;               // the tree the fault path hands it
++    std::uint32_t fragmentBase = 0;       // offset of a fragment's x86 address
++    std::uint32_t fragmentSize = 0;       // offset of its x86 size
++    std::uint64_t fault = 0;              // `and x1, xN, #~0xfff` in the write-fault path
++    std::uint32_t faultRegister = 0;      // that xN: the address written to
++    std::vector<std::uint64_t> protects;  // `bl mprotect` making a page r-x
++    std::uint64_t cave = 0;               // zero padding at the end of __TEXT
++};
++
++struct HotPageRanges {
++    std::uint64_t textBegin, textEnd;        // __TEXT,__text
++    std::uint64_t cstringBegin, cstringEnd;  // __TEXT,__cstring
++    std::uint64_t paddingBegin, paddingEnd;  // last __TEXT section .. __TEXT end
++};
++
++// Finds the sites by structure, never by offset. Every step has to match, and
++// match once: anything unexpected returns nothing, with the step in `why`.
++auto locateHotPages(const std::vector<std::uint8_t>& image, const HotPageRanges& ranges,
++                    std::size_t caveSize, std::string& why) -> std::optional<HotPageSites>;
++
++// The same for a runtime on disk; `image` receives its bytes.
++auto locateHotPagesInFile(const char* path, std::size_t caveSize, std::vector<std::uint8_t>& image,
++                          std::string& why) -> std::optional<HotPageSites>;
+diff --git a/rosetta_loader/src/hot_pages_blob.inc b/rosetta_loader/src/hot_pages_blob.inc
+new file mode 100644
+index 0000000..49458a3
+--- /dev/null
++++ b/rosetta_loader/src/hot_pages_blob.inc
+@@ -0,0 +1,20 @@
++// Generated by tools/hotpages/gen.py from hot_pages.s. Do not edit.
++constexpr uint32_t kFaultHook = 0x7c;
++constexpr uint32_t kProtectHook = 0x17c;
++constexpr uint32_t kBlob[] = {
++    0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000,
++    0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x58FFFE8C, 0xD34C6669, 0xD288000A, 0x8B09158B,
++    0xF940016E, 0xEB1301DF, 0x54000140, 0xB40000EE, 0x91000529, 0x92403529, 0xF100054A, 0x54FFFF01,
++    0xD280000B, 0xD65F03C0, 0x3400006D, 0xF9000173, 0xD65F03C0, 0xD280000B, 0xD65F03C0, 0xAA1B03E1,
++    0xA9BC7BFD, 0xA90157F3, 0xF9001BE1, 0x9274CC33, 0x5280002D, 0x97FFFFE7, 0xB40003AB, 0xAA0B03F5,
++    0xB9400EAC, 0x3500034C, 0xB94016AC, 0x1100058C, 0xB90016AC, 0xA9027FE1, 0x52800003, 0x94000019,
++    0x52800023, 0x94000017, 0xF94017EC, 0xB500014C, 0xB9400AAC, 0x1100058C, 0xB9000AAC, 0x58FFF96D,
++    0xEB0D019F, 0x54000143, 0x5280002C, 0xB9000EAC, 0x14000007, 0xB9000ABF, 0xB94012AD, 0x110005AD,
++    0xB90012AD, 0xB94033ED, 0x290332AD, 0xF9401BE1, 0x9274CC21, 0xA94157F3, 0xA8C47BFD, 0xD65F03C0,
++    0x58FFF800, 0xAA1303E1, 0x91400662, 0x10000084, 0x910083E5, 0x58FFF730, 0xD61F0200, 0xF9400002,
++    0x18FFF746, 0xF8666823, 0x18FFF726, 0xB8666824, 0x8B040064, 0x91008045, 0xEB05007F, 0x540000C2,
++    0xEB04005F, 0x54000082, 0xF9000403, 0x52800000, 0xD65F03C0, 0x52800020, 0xD65F03C0, 0xA9BE7BFD,
++    0xA90153F3, 0xAA0003F3, 0x8B010014, 0xEB14027F, 0x540001E2, 0x5280000D, 0x97FFFFA6, 0xB400008B,
++    0xB9400D6C, 0x7100059F, 0x540000E0, 0xAA1303E0, 0xD2820001, 0x528000A2, 0x58FFF2D0, 0xD63F0200,
++    0x350000A1, 0x91400673, 0x17FFFFF1, 0xD2800000, 0xD2800001, 0xA94153F3, 0xA8C27BFD, 0xD65F03C0,
++};
+diff --git a/rosetta_loader/src/main.cpp b/rosetta_loader/src/main.cpp
+index bec36de..c68bbf7 100644
+--- a/rosetta_loader/src/main.cpp
++++ b/rosetta_loader/src/main.cpp
+@@ -21,18 +21,21 @@
+ #include <cstring>
+ #include <ctime>
+ #include <exception>
++#include <iterator>
+ #include <map>
+ #include <numbers>
+ #include <optional>
+ #include <stdexcept>
+ #include <string>
+ #include <string_view>
++#include <thread>
+ #include <utility>
+ #include <vector>
+ 
+ #include "coop_proto.h"
+ #include "dyld_process_info.hpp"
+ #include "guest_pc_map.hpp"
++#include "hot_pages.hpp"
+ #include "mach_exception.hpp"
+ #include "offset_finder.hpp"
+ #include "rosetta_core/Config.h"
+@@ -236,6 +239,26 @@ static bool runtimeAssumptionsHold(const OffsetFinder& f) {
+     return ok;
+ }
+ 
++namespace hotpages {
++#include "hot_pages_blob.inc"
++constexpr uint64_t kDefaultThreshold = 4096;
++struct Entry {
++    uint64_t page;
++    uint32_t count, hot, resets, faults, lastAddress, lastFragment;
++};
++// More slots than the client's image has pages: unpacking alone touches
++// hundreds, and a page that finds the table full is never counted.
++constexpr size_t kEntries = 16384;
++constexpr size_t kTableBytes = kEntries * sizeof(Entry);
++// The blob's header, filled in with what was located.
++struct Header {
++    uint64_t table, threshold, mprotect, iterate, tree;
++    uint32_t fragmentBase, fragmentSize;
++};
++static_assert(sizeof(Header) < kFaultHook);
++constexpr const char* kRuntime = "/usr/libexec/rosetta/runtime";
++}  // namespace hotpages
++
+ // --probe: locate and validate everything in the installed Rosetta, print the
+ // report, launch nothing. Exit status 0 means this build has everything a
+ // launch needs from this Rosetta; 1 means something is off (the report says
+@@ -257,6 +280,14 @@ static int probeRuntime() {
+             printf("  fragment tree root not found: X87_SAMPLE is disabled\n");
+         }
+     }
++    {
++        std::vector<uint8_t> image;
++        std::string why;
++        const auto sites =
++            locateHotPagesInFile(hotpages::kRuntime, sizeof(hotpages::kBlob), image, why);
++        printf("  hot JIT pages      %s%s\n", sites ? "located" : "not recognized: ",
++               sites ? " (X87_JIT_HOT_PAGES)" : why.c_str());
++    }
+     printf("libRosettaRuntime: %s\n", libOk ? "ok" : (runtimeOk ? "NOT SUPPORTED" : "not checked"));
+     if (!libOk) {
+         return 1;
+@@ -963,6 +994,13 @@ public:
+         return true;
+     }
+ 
++    // Zeroed read-write memory in the tracee; 0 on failure.
++    [[nodiscard]] uint64_t allocateMemory(size_t size) const {
++        mach_vm_address_t address = 0;
++        const kern_return_t kr = mach_vm_allocate(taskPort_, &address, size, VM_FLAGS_ANYWHERE);
++        return kr == KERN_SUCCESS ? address : 0;
++    }
++
+     bool readMemory(uint64_t address, void* buffer, size_t size) const {
+         mach_vm_size_t readSize;
+ 
+@@ -1236,6 +1274,115 @@ static int runUnhooked(const std::string& reason) {
+     return 1;
+ }
+ 
++// X87_JIT_HOT_PAGES=1 (or a threshold): stop write-protecting pages that hold
++// both translated code and data written all the time.
++//
++// Rosetta write-protects a page once it has translated code from it, and on a
++// write drops every translation of the page, whether or not the bytes written
++// were code. The Ragnarok client's Themida VM keeps its registers in the page
++// of its own handlers, so nearly every VM instruction costs a fault and a
++// retranslation: one pass of its startup over the client's code, measured at
++// 8 KB/s, would take half an hour.
++//
++// The fault hook counts, per page, the write faults that touched no translated
++// x86 bytes. Past the threshold the page is hot and the protect hook leaves it
++// writable. A write that did reach translated code starts the page's count
++// over. The risk left: code in a hot page rewritten after the page was marked
++// keeps running its old translation.
++//
++// X87_JIT_HOT_PAGES_LOG=FILE appends the page table there every two seconds.
++static void installHotPages(const MuhDebugger& dbg, uint64_t base, uint64_t threshold) {
++    using namespace hotpages;
++    std::vector<uint8_t> image;
++    std::string why;
++    const auto found = locateHotPagesInFile(kRuntime, sizeof(kBlob), image, why);
++    if (!found) {
++        fprintf(stdout, "X87_JIT_HOT_PAGES: not recognized in this Rosetta (%s), left off\n",
++                why.c_str());
++        return;
++    }
++    // The code found on disk has to be what is running: all of the functions
++    // involved, not only the words replaced.
++    auto liveMatches = [&](uint64_t offset, size_t len) {
++        std::vector<uint8_t> live(len);
++        return dbg.readMemory(base + offset, live.data(), len) &&
++               memcmp(live.data(), image.data() + offset, len) == 0;
++    };
++    bool expected = liveMatches(found->cave, sizeof(kBlob)) && liveMatches(found->mprotect, 16) &&
++                    liveMatches(found->iterate, 0x100) && liveMatches(found->fault, 0x80);
++    for (const uint64_t site : found->protects) {
++        expected = expected && liveMatches(site - 12, 20);
++    }
++    if (!expected) {
++        fprintf(stdout, "X87_JIT_HOT_PAGES: unexpected code in the runtime, left off\n");
++        return;
++    }
++    const uint64_t table = dbg.allocateMemory(kTableBytes);
++    if (table < (1ULL << 32)) {  // the guest's half of the address space
++        fprintf(stdout, "X87_JIT_HOT_PAGES: no memory for the page table, left off\n");
++        return;
++    }
++    auto write = [&](uint64_t at, const void* data, size_t len) {
++        if (!dbg.adjustMemoryProtection(at, VM_PROT_READ | VM_PROT_WRITE | VM_PROT_COPY, len)) {
++            return false;
++        }
++        const bool wrote = dbg.writeMemory(at, data, len);
++        return dbg.adjustMemoryProtection(at, VM_PROT_READ | VM_PROT_EXECUTE, len) && wrote;
++    };
++    uint32_t blob[std::size(kBlob)];
++    memcpy(blob, kBlob, sizeof(blob));
++    const Header header{table,
++                        threshold,
++                        base + found->mprotect,
++                        base + found->iterate,
++                        base + found->tree,
++                        found->fragmentBase,
++                        found->fragmentSize};
++    memcpy(blob, &header, sizeof(header));
++    // mov x1, xN: the register this build keeps the faulting address in.
++    blob[kFaultHook / 4] = 0xAA0003E1u | (found->faultRegister << 16);
++    bool ok = write(base + found->cave, blob, sizeof(blob));
++    const auto hook = [&](uint64_t site, uint32_t target) {
++        const int64_t rel = static_cast<int64_t>(found->cave + target) - static_cast<int64_t>(site);
++        const uint32_t bl = 0x94000000u | (static_cast<uint32_t>(rel >> 2) & 0x03FFFFFFu);
++        ok = ok && write(base + site, &bl, sizeof(bl));
++    };
++    for (const uint64_t site : found->protects) {
++        hook(site, kProtectHook);
++    }
++    // Last: it is what marks pages, so the others are in place by then.
++    hook(found->fault, kFaultHook);
++    fprintf(stdout, "X87_JIT_HOT_PAGES: %s, threshold %llu, table 0x%llx\n",
++            ok ? "installed" : "failed to patch the runtime", threshold, table);
++    fflush(stdout);
++    if (const char* path = getenv("X87_JIT_HOT_PAGES_LOG"); ok && path != nullptr) {
++        std::thread([&dbg, table, file = std::string(path)] {
++            const time_t start = time(nullptr);
++            std::vector<Entry> e(kEntries);
++            while (dbg.readMemory(table, e.data(), kTableBytes)) {
++                if (FILE* f = fopen(file.c_str(), "a")) {
++                    for (const Entry& x : e) {
++                        if (x.page != 0 && (x.hot != 0 || x.faults >= 100)) {
++                            fprintf(f,
++                                    "%d +%lds page %llx hot %u clean %u faults %u resets %u last "
++                                    "%x in %x\n",
++                                    getpid(), time(nullptr) - start, x.page, x.hot, x.count,
++                                    x.faults, x.resets, x.lastAddress, x.lastFragment);
++                        }
++                    }
++                    size_t used = 0;
++                    for (const Entry& x : e)
++                        used += x.page != 0;
++                    fprintf(f, "%d +%lds pages tracked %zu/%zu\n", getpid(), time(nullptr) - start,
++                            used, kEntries);
++                    fclose(f);
++                }
++                sleep(2);
++            }
++        }).detach();
++    }
++}
++
+ // Once the cooperative target has been launched, a sidecar that gives up
+ // before releasing it leaves it running without the hook: a tracee blocked in
+ // the handshake resumes when this process exits and the reply right dies with
+@@ -1633,6 +1780,12 @@ int main(int argc, char* argv[]) try {
+         fprintf(stdout, "Failed to find Rosetta runtime by signature\n");
+         return 1;
+     }
++
++    if (const char* v = getenv("X87_JIT_HOT_PAGES"); v != nullptr && strcmp(v, "0") != 0) {
++        const uint64_t threshold = strtoull(v, nullptr, 10);
++        installHotPages(dbg, runtimeBase, threshold > 1 ? threshold : hotpages::kDefaultThreshold);
++    }
++
+     // NOTE: Apple's AOT/interpreter path is already disabled — libRosettaRuntime
+     // read ROSETTA_DISABLE_AOT=1 (set unconditionally before fork) at init and
+     // set the g_disable_aot global itself, before deciding AOT-vs-JIT. That is
+diff --git a/tests/CMakeLists.txt b/tests/CMakeLists.txt
+index e2f941e..60aae2c 100644
+--- a/tests/CMakeLists.txt
++++ b/tests/CMakeLists.txt
+@@ -112,6 +112,7 @@ add_x86_sample(test_x87_cross_reply_exact)
+ add_x86_sample(test_bcd_exact)
+ add_x86_sample(test_alloc_decline)
+ add_x86_sample(test_x87_ftz_daz)
++add_x86_sample(test_jit_hot_page)
+ 
+ # Invoked by the opt-in tracing regression, not the arithmetic phase matrix.
+ add_x86_sample(test_x87_trace_threads)
+@@ -133,3 +134,8 @@ target_include_directories(test_opcode_table_parse PRIVATE ${PROJECT_SOURCE_DIR}
+ add_executable(test_fragment_root host/test_fragment_root.cpp
+     ${PROJECT_SOURCE_DIR}/rosetta_loader/src/fragment_root.cpp)
+ target_include_directories(test_fragment_root PRIVATE ${PROJECT_SOURCE_DIR}/rosetta_loader/src)
++
++add_executable(test_hot_pages host/test_hot_pages.cpp
++    ${PROJECT_SOURCE_DIR}/rosetta_loader/src/hot_pages.cpp
++    ${PROJECT_SOURCE_DIR}/rosetta_loader/src/macho_loader.cpp)
++target_include_directories(test_hot_pages PRIVATE ${PROJECT_SOURCE_DIR}/rosetta_loader/src)
+diff --git a/tests/host/test_hot_pages.cpp b/tests/host/test_hot_pages.cpp
+new file mode 100644
+index 0000000..427ae4a
+--- /dev/null
++++ b/tests/host/test_hot_pages.cpp
+@@ -0,0 +1,237 @@
++// locateHotPages against the installed runtime and against variants of it: code
++// moved, another register, another fragment layout, and each anchor broken.
++// Run on a Mac with Rosetta; skipped (exit 0) where the runtime is missing.
++#include <cstdio>
++#include <cstring>
++#include <functional>
++#include <string>
++#include <vector>
++
++#include "hot_pages.hpp"
++#include "macho_loader.hpp"
++
++using Image = std::vector<std::uint8_t>;
++static constexpr std::size_t kCave = 512;
++static int failures = 0;
++
++static std::uint32_t get(const Image& i, std::uint64_t o) {
++    std::uint32_t v;
++    memcpy(&v, i.data() + o, 4);
++    return v;
++}
++static void put(Image& i, std::uint64_t o, std::uint32_t v) {
++    memcpy(i.data() + o, &v, 4);
++}
++static void check(bool ok, const std::string& what) {
++    printf("%s %s\n", ok ? "ok  " : "FAIL", what.c_str());
++    failures += !ok;
++}
++
++// The image with `gap` bytes of filler put in __text at `cut`, a function
++// start. Everything from there on moves; pc-relative code is fixed up.
++static bool shift(const Image& in, const HotPageRanges& r, std::uint64_t cut, std::uint64_t gap,
++                  Image& out, HotPageRanges& nr) {
++    const auto map = [&](std::uint64_t a) { return a >= cut ? a + gap : a; };
++    out.assign(in.begin(), in.begin() + static_cast<long>(cut));
++    out.insert(out.end(), gap, 0);
++    out.insert(out.end(), in.begin() + static_cast<long>(cut), in.end());
++    nr = {r.textBegin,       r.textEnd + gap,     map(r.cstringBegin),
++          map(r.cstringEnd), map(r.paddingBegin), map(r.paddingEnd)};
++    const auto sx = [](std::uint32_t v, int bits) {
++        return static_cast<std::int64_t>(static_cast<std::int32_t>(v << (32 - bits)) >>
++                                         (32 - bits));
++    };
++    for (std::uint64_t o = r.textBegin; o < r.textEnd; o += 4) {
++        const std::uint32_t i = get(in, o);
++        const std::uint64_t at = map(o);
++        const auto field = [&](int lsb, int bits) {
++            const std::uint64_t t =
++                map(o + static_cast<std::uint64_t>(sx((i >> lsb) & ((1u << bits) - 1), bits) * 4));
++            const auto d = static_cast<std::int64_t>(t - at) / 4;
++            const std::uint32_t mask = ((1u << bits) - 1) << lsb;
++            put(out, at, (i & ~mask) | ((static_cast<std::uint32_t>(d) << lsb) & mask));
++            return d >= -(1LL << (bits - 1)) && d < (1LL << (bits - 1));
++        };
++        bool fits = true;
++        if ((i & 0x7C000000) == 0x14000000) {
++            fits = field(0, 26);
++        } else if ((i & 0xFF000010) == 0x54000000 || (i & 0x7E000000) == 0x34000000) {
++            fits = field(5, 19);
++        } else if ((i & 0x7E000000) == 0x36000000) {
++            fits = field(5, 14);
++        } else if ((i & 0x1F000000) == 0x10000000) {
++            const bool page = (i >> 31) != 0;
++            const std::int64_t imm = sx((((i >> 5) & 0x7FFFF) << 2) | ((i >> 29) & 3), 21);
++            // gap is whole pages, so an adrp only has to follow its page.
++            const std::uint64_t t =
++                page ? map((o & ~0xFFFULL) + static_cast<std::uint64_t>(imm * 4096))
++                     : map(o + static_cast<std::uint64_t>(imm));
++            const std::int64_t d = page ? static_cast<std::int64_t>(t - (at & ~0xFFFULL)) / 4096
++                                        : static_cast<std::int64_t>(t - at);
++            const auto u = static_cast<std::uint32_t>(d);
++            put(out, at, (i & 0x9F00001F) | ((u & 3) << 29) | (((u >> 2) & 0x7FFFF) << 5));
++        }
++        if (!fits) {
++            return false;
++        }
++    }
++    return true;
++}
++
++int main(int argc, char** argv) {
++    const char* path = argc > 1 ? argv[1] : "/usr/libexec/rosetta/runtime";
++    MachoLoader loader;
++    if (!loader.open(path)) {
++        printf("skipped: no %s\n", path);
++        return 0;
++    }
++    Image image;
++    std::string why;
++    const auto s = locateHotPagesInFile(path, kCave, image, why);
++    check(s.has_value(), "runtime on disk " + why);
++    if (!s) {
++        return 1;
++    }
++    printf("     mprotect %llx walk %llx tree %llx fragment +%x/+%x fault %llx (x%u) cave %llx\n",
++           s->mprotect, s->iterate, s->tree, s->fragmentBase, s->fragmentSize, s->fault,
++           s->faultRegister, s->cave);
++    for (auto p : s->protects) {
++        printf("     protect %llx\n", p);
++    }
++    const auto* text = loader.getSection("__TEXT", "__text");
++    const auto* str = loader.getSection("__TEXT", "__cstring");
++    const auto* seg = loader.getSegment("__TEXT");
++    // The padding starts where the zeros at the end of __TEXT do.
++    std::uint64_t last = seg->vmsize;
++    while (image[last - 1] == 0) {
++        --last;
++    }
++    const HotPageRanges r{text->offset, text->offset + text->size,
++                          str->offset,  str->offset + str->size,
++                          last,         seg->vmsize};
++
++    int moved = 0;
++    for (std::uint64_t cut : {s->iterate, s->protects.front(), s->fault, s->mprotect}) {
++        // Move at a function start: the prologue at or before the site.
++        while ((get(image, cut - 4) != 0xD65F03C0) && cut > r.textBegin) {
++            cut -= 4;
++        }
++        for (std::uint64_t gap : {0x1000ULL, 0x5000ULL}) {
++            Image m;
++            HotPageRanges nr{};
++            if (!shift(image, r, cut, gap, m, nr)) {
++                continue;
++            }
++            const auto map = [&](std::uint64_t a) { return a >= cut ? a + gap : a; };
++            const auto f = locateHotPages(m, nr, kCave, why);
++            bool same = f && f->mprotect == map(s->mprotect) && f->iterate == map(s->iterate) &&
++                        f->tree == map(s->tree) && f->fault == map(s->fault) &&
++                        f->protects.size() == s->protects.size();
++            for (std::size_t i = 0; same && i < s->protects.size(); ++i) {
++                same = f->protects[i] == map(s->protects[i]);
++            }
++            char what[96];
++            snprintf(what, sizeof what, "0x%llx bytes inserted at %llx %s", gap, cut,
++                     f ? "" : why.c_str());
++            check(same, what);
++            ++moved;
++        }
++    }
++    check(moved >= 4, "enough moved variants");
++
++    const auto variant = [&](const char* what, const std::function<void(Image&)>& change,
++                             const std::function<bool(const HotPageSites*)>& expect) {
++        Image m = image;
++        change(m);
++        why.clear();
++        const auto f = locateHotPages(m, r, kCave, why);
++        check(expect(f ? &*f : nullptr), std::string(what) + (f ? "" : " -> refused: " + why));
++    };
++    const auto refused = [](const HotPageSites* f) { return f == nullptr; };
++    const std::uint32_t other = s->faultRegister == 25 ? 24 : 25;
++    variant(
++        "address in another register",
++        [&](Image& m) {
++            for (std::uint64_t o = s->fault; o < s->fault + 0x20; o += 4) {
++                if (get(m, o) == get(image, s->fault)) {
++                    put(m, o, 0x9274CC01 | (other << 5));
++                }
++            }
++        },
++        [&](const HotPageSites* f) { return f && f->faultRegister == other; });
++    variant(
++        "another fragment layout",
++        [&](Image& m) {
++            for (std::uint64_t o = s->iterate; o < s->iterate + 0x130; o += 4) {
++                const std::uint32_t i = get(m, o);
++                if ((i & 0xFFFFFC00 & ~(31u << 5)) == (0xF9400000 | (s->fragmentBase / 8) << 10)) {
++                    put(m, o, i + (1 << 10));
++                }
++                if ((i & 0xFFFFFC00 & ~(31u << 5)) == (0xB9400000 | (s->fragmentSize / 4) << 10)) {
++                    put(m, o, i + (2 << 10));
++                }
++            }
++        },
++        [&](const HotPageSites* f) {
++            return f && f->fragmentBase == s->fragmentBase + 8 &&
++                   f->fragmentSize == s->fragmentSize + 8;
++        });
++    constexpr std::uint32_t kNop = 0xD503201F;
++    variant("no mprotect wrapper", [&](Image& m) { put(m, s->mprotect, kNop); }, refused);
++    variant(
++        "two mprotect wrappers",
++        [&](Image& m) {
++            for (int i = 0; i < 16; i += 4) {
++                put(m, s->iterate + 0x40 + i, get(m, s->mprotect + i));
++            }
++        },
++        refused);
++    variant("no fault site", [&](Image& m) { put(m, s->fault, kNop); }, refused);
++    variant(
++        "result of one protect ignored", [&](Image& m) { put(m, s->protects.back() + 4, kNop); },
++        refused);
++    variant("padding in use", [&](Image& m) { m[s->cave + 100] = 1; }, refused);
++    variant(
++        "walk without its name",
++        [&](Image& m) {
++            const char n[] = "iterate_fragments_in_x86_interval";
++            for (std::uint64_t o = r.cstringBegin; o + sizeof n < r.cstringEnd; ++o) {
++                if (memcmp(m.data() + o, n, sizeof n - 1) == 0) {
++                    m[o] = 'X';
++                }
++            }
++        },
++        refused);
++
++    // Any single instruction damaged around the sites must never yield other
++    // sites than the real ones: either the same answer or a refusal.
++    int wrong = 0;
++    int tried = 0;
++    std::vector<std::pair<std::uint64_t, std::uint64_t>> spans = {
++        {s->mprotect, 16}, {s->iterate, 0x130}, {s->fault - 16, 0x120}};
++    for (auto p : s->protects) {
++        spans.push_back({p - 16, 24});
++    }
++    for (auto [from, len] : spans) {
++        for (std::uint64_t o = from; o < from + len; o += 4) {
++            Image m = image;
++            put(m, o, kNop);
++            const auto f = locateHotPages(m, r, kCave, why);
++            ++tried;
++            // Blanking a call itself leaves one call fewer, which is what
++            // should be reported then.
++            auto protects = s->protects;
++            std::erase(protects, o);
++            if (f &&
++                (f->mprotect != s->mprotect || f->iterate != s->iterate || f->tree != s->tree ||
++                 f->fault != s->fault || f->fragmentBase != s->fragmentBase ||
++                 f->fragmentSize != s->fragmentSize || f->protects != protects)) {
++                printf("     different sites with %llx blanked\n", o);
++                ++wrong;
++            }
++        }
++    }
++    check(wrong == 0, std::to_string(tried) + " single-instruction changes, " +
++                          std::to_string(wrong) + " misread");
++    return failures != 0;
++}
+diff --git a/tests/test_jit_hot_page.c b/tests/test_jit_hot_page.c
+new file mode 100644
+index 0000000..1c6939d
+--- /dev/null
++++ b/tests/test_jit_hot_page.c
+@@ -0,0 +1,48 @@
++// X87_JIT_HOT_PAGES: code and the data it writes in one page.
++//
++//   test_jit_hot_page CALLS [fast]
++//
++// Rewrites a function 200 times and calls it each time, which has to keep
++// working: the page is not hot then, since each write reaches translated code.
++// Then calls a function that counts in its own page CALLS times. With `fast`
++// that has to take under 1 us a call, which stock Rosetta is nowhere near.
++#include <stdio.h>
++#include <stdlib.h>
++#include <string.h>
++#include <sys/mman.h>
++#include <time.h>
++
++int main(int argc, char** argv) {
++    const long calls = argc > 1 ? atol(argv[1]) : 100000;
++    const int fast = argc > 2 && strcmp(argv[2], "fast") == 0;
++    unsigned char* page =
++        mmap(NULL, 4096, PROT_READ | PROT_WRITE | PROT_EXEC, MAP_PRIVATE | MAP_ANON, -1, 0);
++    if (page == MAP_FAILED) {
++        perror("mmap");
++        return 1;
++    }
++
++    int missed = 0;
++    unsigned char ret_imm[] = {0xB8, 0, 0, 0, 0, 0xC3};  // mov eax, imm32; ret
++    for (int i = 1; i <= 200; ++i) {
++        memcpy(ret_imm + 1, &i, 4);
++        memcpy(page + 0x100, ret_imm, sizeof(ret_imm));
++        missed += ((int (*)(void))(page + 0x100))() != i;
++    }
++
++    volatile unsigned* counter = (volatile unsigned*)(page + 0x800);
++    const unsigned char count[] = {0x83, 0x05, 0xF9, 0x07, 0x00, 0x00, 0x01,  // add [rip+0x7f9], 1
++                                   0xC3};
++    memcpy(page, count, sizeof(count));
++    struct timespec a, b;
++    clock_gettime(CLOCK_MONOTONIC, &a);
++    for (long i = 0; i < calls; ++i) {
++        ((void (*)(void))page)();
++    }
++    clock_gettime(CLOCK_MONOTONIC, &b);
++    const double us = ((b.tv_sec - a.tv_sec) * 1e6 + (b.tv_nsec - a.tv_nsec) / 1e3) / (double)calls;
++    const int ok = missed == 0 && *counter == (unsigned)calls && (!fast || us < 1);
++    printf("%s: %d of 200 rewrites missed, counted %u of %ld, %.3f us/call\n", ok ? "PASS" : "FAIL",
++           missed, *counter, calls, us);
++    return !ok;
++}
+diff --git a/tools/hotpages/gen.py b/tools/hotpages/gen.py
+new file mode 100644
+index 0000000..70f1d25
+--- /dev/null
++++ b/tools/hotpages/gen.py
+@@ -0,0 +1,28 @@
++#!/usr/bin/env python3
++"""Assemble hot_pages.s into rosetta_loader/src/hot_pages_blob.inc."""
++import pathlib, struct, subprocess, tempfile
++here = pathlib.Path(__file__).resolve().parent
++out = here.parents[1] / "rosetta_loader/src/hot_pages_blob.inc"
++with tempfile.TemporaryDirectory() as t:
++    o = f"{t}/o.o"
++    subprocess.run(["clang", "-arch", "arm64", "-c", here / "hot_pages.s", "-o", o], check=True)
++    d = open(o, "rb").read()
++secs, p = {}, 32
++for _ in range(struct.unpack_from("<I", d, 16)[0]):
++    cmd, size = struct.unpack_from("<II", d, p)
++    if cmd == 0x19:
++        for i in range(struct.unpack_from("<I", d, p + 64)[0]):
++            q = p + 72 + 80 * i
++            name = d[q:q + 16].rstrip(b"\0").decode()
++            _, sz, off, _, _, nrel = struct.unpack_from("<QQIIII", d, q + 32)
++            assert nrel == 0, f"{name} has relocations"
++            secs[name] = d[off:off + sz]
++    p += size
++fault, protect, end = struct.unpack("<QQQ", secs["__data"][-24:])
++code = secs["__text"][:end]
++words = struct.unpack(f"<{len(code) // 4}I", code)
++lines = [", ".join(f"0x{w:08X}" for w in words[i:i + 8]) + "," for i in range(0, len(words), 8)]
++out.write_text("// Generated by tools/hotpages/gen.py from hot_pages.s. Do not edit.\n"
++               f"constexpr uint32_t kFaultHook = 0x{fault:x};\nconstexpr uint32_t kProtectHook = 0x{protect:x};\n"
++               "constexpr uint32_t kBlob[] = {\n    " + "\n    ".join(lines) + "\n};\n")
++print(f"{len(code)} bytes, fault +0x{fault:x}, protect +0x{protect:x}")
+diff --git a/tools/hotpages/hot_pages.s b/tools/hotpages/hot_pages.s
+new file mode 100644
+index 0000000..4ade714
+--- /dev/null
++++ b/tools/hotpages/hot_pages.s
+@@ -0,0 +1,133 @@
++// Code hot_pages.cpp puts in the zero padding at the end of the runtime's
++// __TEXT. Built by gen.py into hot_pages_blob.inc. It holds no address of its
++// own: the header is filled in with what locateHotPages() found.
++.text
++Lcave:
++Ltable:     .quad 0            // 16384 entries: page(8) count(4) hot(4)
++                               // resets(4) faults(4) last overlapping address(4) fragment(4)
++Lthreshold: .quad 0
++Lmprotect:  .quad 0            // the runtime's mprotect wrapper: error flag in w1
++Literate:   .quad 0            // iterate_fragments_in_x86_interval_holding_lock
++Ltree:      .quad 0            // the fragment tree the fault path walks
++Lbaseoff:   .word 0            // offsets of a fragment's x86 address and size
++Lsizeoff:   .word 0
++// Table entry of page x19 -> x11, 0 when absent and (w13 == 0) or full.
++Lfind:
++    ldr  x12, Ltable
++    ubfx x9, x19, #12, #14
++    mov  x10, #0x4000
++1:  add  x11, x12, x9, lsl #5
++    ldr  x14, [x11]
++    cmp  x14, x19
++    b.eq 3f
++    cbz  x14, 2f
++    add  x9, x9, #1
++    and  x9, x9, #0x3fff
++    subs x10, x10, #1
++    b.ne 1b
++    mov  x11, #0
++    ret
++2:  cbz  w13, 4f
++    str  x19, [x11]
++3:  ret
++4:  mov  x11, #0
++    ret
++// Write fault on a page holding translations, lock held. Replaces
++// `and x1, xN, #~0xfff`; the first instruction is rewritten to read that xN.
++Lfault:
++    mov  x1, x27
++    stp  x29, x30, [sp, #-0x40]!
++    stp  x19, x21, [sp, #0x10]
++    str  x1, [sp, #0x30]
++    and  x19, x1, #0xfffffffffffff000
++    mov  w13, #1
++    bl   Lfind
++    cbz  x11, 9f
++    mov  x21, x11
++    ldr  w12, [x21, #12]
++    cbnz w12, 9f
++    ldr  w12, [x21, #20]       // faults, for the log
++    add  w12, w12, #1
++    str  w12, [x21, #20]
++    stp  x1, xzr, [sp, #0x20]
++    mov  w3, #0
++    bl   Lscan
++    mov  w3, #1
++    bl   Lscan
++    ldr  x12, [sp, #0x28]
++    cbnz x12, 7f
++    ldr  w12, [x21, #8]
++    add  w12, w12, #1
++    str  w12, [x21, #8]
++    ldr  x13, Lthreshold
++    cmp  x12, x13
++    b.lo 9f
++    mov  w12, #1               // hot: Lprotect leaves it writable from now on
++    str  w12, [x21, #12]
++    b    9f
++7:  str  wzr, [x21, #8]        // the write reached code: start over
++    ldr  w13, [x21, #16]
++    add  w13, w13, #1
++    str  w13, [x21, #16]
++    ldr  w13, [sp, #0x30]
++    stp  w13, w12, [x21, #24]
++9:  ldr  x1, [sp, #0x30]
++    and  x1, x1, #0xfffffffffffff000
++    ldp  x19, x21, [sp, #0x10]
++    ldp  x29, x30, [sp], #0x40
++    ret
++Lscan:                         // tail-calls the runtime's own fragment walk
++    ldr  x0, Ltree
++    mov  x1, x19
++    add  x2, x19, #1, lsl #12
++    adr  x4, Loverlap
++    add  x5, sp, #0x20
++    ldr  x16, Literate
++    br   x16
++Loverlap:                      // (ctx {address, hit}, fragment) -> continue?
++    ldr  x2, [x0]
++    ldr  w6, Lbaseoff
++    ldr  x3, [x1, x6]
++    ldr  w6, Lsizeoff
++    ldr  w4, [x1, x6]
++    add  x4, x3, x4
++    add  x5, x2, #32           // widest store
++    cmp  x3, x5
++    b.hs 1f
++    cmp  x2, x4
++    b.hs 1f
++    str  x3, [x0, #8]
++    mov  w0, #0
++    ret
++1:  mov  w0, #1
++    ret
++// mprotect(x0, x1, r-x) before a translation, minus the hot pages.
++Lprotect:
++    stp  x29, x30, [sp, #-0x20]!
++    stp  x19, x20, [sp, #0x10]
++    mov  x19, x0
++    add  x20, x0, x1
++1:  cmp  x19, x20
++    b.hs 3f
++    mov  w13, #0
++    bl   Lfind
++    cbz  x11, 2f
++    ldr  w12, [x11, #12]
++    cmp  w12, #1
++    b.eq 4f
++2:  mov  x0, x19
++    mov  x1, #0x1000
++    mov  w2, #5
++    ldr  x16, Lmprotect
++    blr  x16
++    cbnz w1, 5f
++4:  add  x19, x19, #1, lsl #12
++    b    1b
++3:  mov  x0, #0
++    mov  x1, #0
++5:  ldp  x19, x20, [sp, #0x10]
++    ldp  x29, x30, [sp], #0x20
++    ret
++Lend:
++.data
++.quad Lfault - Lcave, Lprotect - Lcave, Lend - Lcave
