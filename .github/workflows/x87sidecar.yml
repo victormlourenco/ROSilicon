@@ -1,5 +1,6 @@
 # The hot-pages patch depends on the Rosetta of the macOS it runs on, so it is
-# tried on each one GitHub has a runner for. See docs/x87-translation.md.
+# tried on each one GitHub has a runner for, from macOS 26 on: the launcher does
+# not use x87sidecar before that. See docs/x87-translation.md.
 name: x87sidecar
 
 on:
@@ -18,17 +19,12 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-15, macos-26, macos-27]
+        os: [macos-26, macos-27]
     # macOS 27 is the xcode-27 image, as in x87sidecar's own CI.
     runs-on: ${{ matrix.os == 'macos-27' && 'xcode-27' || matrix.os }}
-    # The launcher uses x87sidecar from macOS 26 on; 15 is only informative.
-    continue-on-error: ${{ matrix.os == 'macos-15' }}
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
-      - name: Select Xcode
-        if: matrix.os == 'macos-15'
-        run: echo "DEVELOPER_DIR=/Applications/Xcode_16.4.app/Contents/Developer" >> "$GITHUB_ENV"
       - name: Tools and Rosetta
         run: |
           softwareupdate --install-rosetta --agree-to-license
