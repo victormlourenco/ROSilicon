@@ -77,6 +77,20 @@ enum X87Backend: String, CaseIterable, Identifiable, Sendable {
         }
     }
 
+    /// What the hook is asked for when it runs the game, on top of its path.
+    ///
+    /// The client's Themida protection can keep its virtual machine's registers
+    /// in the same page as that machine's code. Rosetta then retranslates the
+    /// page on nearly every instruction and the client looks hung at startup.
+    /// Our x87sidecar stops it; see docs/x87-translation.md. A sidecar without
+    /// the patch, or on a Rosetta it does not know, leaves things as they are.
+    var gameVariables: [String: String] {
+        switch self {
+        case .sidecar: ["X87_JIT_HOT_PAGES": "1"]
+        case .rosettaX87JIT, .disabled: [:]
+        }
+    }
+
     var menuLabel: String {
         switch self {
         case .sidecar: Strings.menuX87Sidecar

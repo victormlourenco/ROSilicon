@@ -34,3 +34,34 @@ copied from WoWSilicon's bundle, with their hashes in
 the app without re-signing them, so the loader keeps the debugger entitlement
 its own signature carries.
 
+
+## Hot pages
+
+The Ragexe.exe of 2026-12-22 looks hung at startup under stock Rosetta: one core
+at 100%, no window. Its Themida virtual machine keeps its registers in the same
+4 KB page as some of its own code. Rosetta write-protects a page once it has
+translated code from it, and a write there drops every translation of the page,
+so nearly every instruction of that machine costs a fault and a retranslation.
+One pass over the client's code ran at about 8 KB/s, which is half an hour.
+
+`Packaging/X87Sidecar/patches/0001-leave-hot-jit-pages-writable.patch` adds an
+option to x87sidecar, `X87_JIT_HOT_PAGES`, that the launcher sets to `1` when it
+starts the game. It counts the write faults of each page that touched no
+translated code, and after 4096 of them in a row leaves the page writable.
+
+- **It knows one Rosetta**, macOS 27.3.1's (26C91), by the SHA-256 of
+  `/usr/libexec/rosetta/runtime`. On any other the option turns itself off and
+  the client hangs as before. The offsets are in `namespace hotpages` in
+  `rosetta_loader/src/main.cpp`, and the hooks in `tools/hotpages/hot_pages.s`.
+- **It needs x87sidecar.** With rosettax87_jit or no hook, nothing changes.
+- **Code rewritten in a page already left writable keeps running its old
+  translation.** Nothing in the client is known to do that, but only short
+  sessions have been tried.
+
+`X87_JIT_HOT_PAGES=0` in the ⌥ menu's extra environment turns it off, a larger
+number replaces the threshold, and `X87_JIT_HOT_PAGES_LOG=/path/to/file` writes
+the page table there every two seconds.
+
+`make x87sidecar` builds the patched sidecar into `.x87sidecar`, and `build.sh`
+prefers it over upstream's release in `Resources/x87sidecar`, which lacks the
+option and ignores the variable. `make bundle` always builds it.

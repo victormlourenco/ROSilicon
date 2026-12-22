@@ -129,7 +129,17 @@ if [[ -f "$ROMETAL/d3d9.dll" ]]; then
 else
     HAVE_ROMETAL=0
 fi
-X87_SIDECAR="$PKG/Resources/x87sidecar/x87sidecar"
+# x87sidecar, with the same kind of fallback as DXVK: the build with our patches
+# when `make x87sidecar` has produced one, upstream's release otherwise. The
+# checked-in one runs the game, but not the clients that hang without the
+# hot-pages patch (docs/x87-translation.md).
+X87_SIDECAR="${X87SIDECAR:-$PKG/.x87sidecar}/x87sidecar"
+if [[ -f "$X87_SIDECAR" ]]; then
+    X87_SIDECAR_ORIGIN="built"
+else
+    X87_SIDECAR="$PKG/Resources/x87sidecar/x87sidecar"
+    X87_SIDECAR_ORIGIN="checked in"
+fi
 # rosettax87_jit, the x87 hook offered instead of x87sidecar behind ⌥. Its
 # loader reads libRuntimeRosettax87 from its own folder, so the two go in
 # together.
@@ -163,6 +173,7 @@ if [[ "$HAVE_ROMETAL" == 1 ]]; then
 fi
 cp "$STEAM_STUB_EXE" "$APP/Contents/Resources/steam_stub.exe"
 install -m 0755 "$X87_SIDECAR" "$APP/Contents/Resources/x87sidecar"
+echo "    x87sidecar ($X87_SIDECAR_ORIGIN): $X87_SIDECAR"
 # Copied, not re-signed: the loader's own ad-hoc signature carries the debugger
 # entitlement task_for_pid needs, and the signature below seals it as a
 # resource without touching it.
