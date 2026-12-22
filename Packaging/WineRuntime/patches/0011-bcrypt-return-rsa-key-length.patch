@@ -1,0 +1,31 @@
+diff --git a/dlls/bcrypt/bcrypt_main.c b/dlls/bcrypt/bcrypt_main.c
+index dfdc02f..09cbb2d 100644
+--- a/dlls/bcrypt/bcrypt_main.c
++++ b/dlls/bcrypt/bcrypt_main.c
+@@ -1377,6 +1377,9 @@ static NTSTATUS get_key_property( const struct key *key, const WCHAR *prop, UCHA
+ 
+     case ALG_ID_RSA:
+     case ALG_ID_RSA_SIGN:
++        /* ROSilicon: the Ragnarok Online client asks for the length of its
++         * login key, and gives up before connecting if it gets no answer. */
++        if (!wcscmp( prop, BCRYPT_KEY_LENGTH )) return get_dword_property( buf, size, ret_size, key->a.bitlen );
+         if (wcscmp( prop, BCRYPT_SIGNATURE_LENGTH )) return STATUS_NOT_SUPPORTED;
+         return get_dword_property( buf, size, ret_size, key->a.bitlen / 8 );
+ 
+diff --git a/dlls/bcrypt/tests/bcrypt.c b/dlls/bcrypt/tests/bcrypt.c
+index ab3f034..e2e30fc 100644
+--- a/dlls/bcrypt/tests/bcrypt.c
++++ b/dlls/bcrypt/tests/bcrypt.c
+@@ -3194,6 +3194,12 @@ static void test_RSA(void)
+     ok(size == sizeof(keylen), "got %lu\n", size);
+     ok(keylen == 2048, "got %lu\n", keylen);
+ 
++    size = keylen = 0;
++    ret = BCryptGetProperty(key, BCRYPT_KEY_LENGTH, (UCHAR *)&keylen, sizeof(keylen), &size, 0);
++    ok(!ret, "got %#lx\n", ret);
++    ok(size == sizeof(keylen), "got %lu\n", size);
++    ok(keylen == 2048, "got %lu\n", keylen);
++
+     size = len = 0;
+     ret = BCryptGetProperty(key, BCRYPT_SIGNATURE_LENGTH, (UCHAR *)&len, sizeof(len), &size, 0);
+     ok(!ret, "got %#lx\n", ret);

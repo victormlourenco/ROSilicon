@@ -1,9 +1,9 @@
 {
   "schemaVersion": 1,
   "repository": "victormlourenco/ROSilicon",
-  "runtimeRevision": 20,
-  "releaseTag": "wine-runtime-r20",
-  "asset": "ROSilicon-WineRuntime-r20.tar.xz",
-  "sizeBytes": 64284348,
-  "sha256": "37e41293c1aa766907e43e9db498ead97b4e20366ef6a0157f2fd2273cb63faa"
+  "runtimeRevision": 21,
+  "releaseTag": "wine-runtime-r21",
+  "asset": "ROSilicon-WineRuntime-r21.tar.xz",
+  "sizeBytes": 64286616,
+  "sha256": "144440301e32033cd9c8c5cd0e64b515a13b1bcc57154ed455ac1df79c38e95c"
 }

@@ -85,3 +85,12 @@ them, and loads the prefix's copy in preference to the runtime's, so a prefix
 created from that runtime is born with it too. The launcher neither applies nor
 reports it — there is nothing for it to decide.
 
+## The bcrypt patch
+
+Since the client update of 2026-12-22, the login imports an RSA public key and
+asks for its size with `BCryptGetProperty(key, "KeyLength")`. Wine 11.23 answers
+`STATUS_NOT_SUPPORTED` for an RSA key, and the client reports that it cannot
+connect to the server without ever opening a connection.
+[0011-bcrypt-return-rsa-key-length.patch](../Packaging/WineRuntime/patches/0011-bcrypt-return-rsa-key-length.patch)
+returns the key's length in bits. Like the wintrust patch it is built into the
+DLL from source. It can be dropped once the pinned Wine answers by itself.
