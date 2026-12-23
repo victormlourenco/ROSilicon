@@ -1,0 +1,29 @@
+# Wine's hot-pages patch depends on the Rosetta of the macOS it runs on, so it is
+# tried on each one GitHub has a runner for. See docs/x87-translation.md.
+name: hot-pages
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - Packaging/WineRuntime/patches/0012-*
+      - tools/wine-runtime/hot-pages/**
+      - .github/workflows/hot-pages.yml
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15, macos-26, xcode-27]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Rosetta
+        run: softwareupdate --install-rosetta --agree-to-license
+      - name: Test
+        run: make hot-pages-test

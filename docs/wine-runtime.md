@@ -94,3 +94,17 @@ connect to the server without ever opening a connection.
 [0011-bcrypt-return-rsa-key-length.patch](../Packaging/WineRuntime/patches/0011-bcrypt-return-rsa-key-length.patch)
 returns the key's length in bits. Like the wintrust patch it is built into the
 DLL from source. It can be dropped once the pinned Wine answers by itself.
+
+## The Rosetta hot-pages patch
+
+[0012-ntdll-leave-hot-rosetta-pages-writable.patch](../Packaging/WineRuntime/patches/0012-ntdll-leave-hot-rosetta-pages-writable.patch)
+keeps the client from hanging at startup; [x87 translation](x87-translation.md#hot-pages)
+says why it does. Each Wine process patches the Rosetta runtime mapped in
+itself, in `dlls/ntdll/unix/rosetta.c`, before it runs any Windows code. It is
+on by default, with either x87 hook or none.
+
+The arm64 code it injects is assembled from
+[hot_pages.s](../tools/wine-runtime/hot-pages/hot_pages.s) by `gen.py` beside it,
+whose output goes into `rosetta.c`. `make hot-pages-test` checks that the two
+agree and tries the patch on this Mac's Rosetta without building Wine; the
+*hot-pages* workflow does the same on the macOS versions GitHub has.

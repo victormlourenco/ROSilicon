@@ -55,7 +55,7 @@ export APP_OUT WINE_RUNTIME STEAM_STUB D9VK ROMETAL
 .DEFAULT_GOAL := app
 .PHONY: all app app-no-wine dmg run test clean help validate_wine_runtime \
         validate_steam_stub update-mtld3d update-x87sidecar update-moltenvk restore runtime \
-        release-runtime bundle steam-stub steam-stub-toolchain \
+        release-runtime hot-pages-test bundle steam-stub steam-stub-toolchain \
         validate_d9vk dxvk dxvk-toolchain d9vk d9vk-toolchain \
         kosmickrisp kosmickrisp-toolchain rometal rometal-test rometal-bench validate_rometal
 
@@ -134,6 +134,7 @@ help:
 	@echo "  make release-runtime  publish .wine-runtime as a GitHub release"
 	@echo "  make update-moltenvk  move the MoltenVK pin to the latest release"
 	@echo "  make steam-stub  build the Steam stub into .steam-stub"
+	@echo "  make hot-pages-test  try Wine's Rosetta patch on this Mac"
 	@echo "  make rometal-test  run ROMetal's pixel tests (D3D9 and DX7) under the Wine runtime"
 	@echo "  make rometal-bench time ROMetal against DXVK on a Ragnarok-shaped load"
 	@echo "  make <name>-toolchain  install what that build needs, with Homebrew"
@@ -177,6 +178,10 @@ $(WINE_RUNTIME)/bin/wine:
 # pins it in artifact-lock.json, which is then yours to commit.
 release-runtime:
 	@tools/wine-runtime/release.sh --runtime "$(WINE_RUNTIME)"
+
+# Wine's hot-pages patch against the Rosetta of this Mac, without building Wine.
+hot-pages-test:
+	@tools/wine-runtime/hot-pages/test.sh
 
 update-x87sidecar:
 	@tools/wine-runtime/update-x87sidecar.sh $(if $(TAG),--tag $(TAG),)

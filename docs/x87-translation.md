@@ -34,3 +34,29 @@ copied from WoWSilicon's bundle, with their hashes in
 the app without re-signing them, so the loader keeps the debugger entitlement
 its own signature carries.
 
+## Hot pages
+
+This is not about x87, but it patches the same translator. The Ragexe.exe of
+2026-12-22 looks hung at startup under stock Rosetta: one core at 100%, no
+window. Its Themida virtual machine keeps its registers in the same 4 KB page as
+some of its own code. Rosetta write-protects a page once it has translated code
+from it, and a write there drops every translation of the page, so nearly every
+instruction of that machine costs a fault and a retranslation. One pass over the
+client's code ran at about 8 KB/s, which is half an hour.
+
+Our Wine patches Rosetta against it, whatever is chosen under **x87
+Translation** ([the patch](wine-runtime.md#the-rosetta-hot-pages-patch)). It
+counts the write faults of each page that touched no translated code, and after
+4096 of them in a row leaves the page writable.
+
+- **It finds its places by structure, not by offset**, so it is not tied to one
+  macOS or one client. Every step has to match exactly once. When one does not,
+  the patch stays off, says so in the log, and the client hangs as before.
+  Played on macOS 27.3.1.
+- **Code rewritten in a page already left writable keeps running its old
+  translation.** Nothing in the client is known to do that, but only short
+  sessions have been tried.
+
+`X87_JIT_HOT_PAGES=0` in the ⌥ menu's extra environment turns it off, and a
+number above 1 replaces the threshold. `WINEDEBUG=+rosetta` logs whether it was
+installed.
