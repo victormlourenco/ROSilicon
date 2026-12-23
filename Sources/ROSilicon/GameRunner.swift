@@ -171,7 +171,6 @@ struct GameRunner: Sendable {
             environment["MTL_HUD_ENABLED"] = "1"
             await reporter.log(Strings.logMetalHUD)
         }
-        environment.merge(hook.gameVariables) { _, new in new }
         // Anything but the default is said: rosettax87_jit's before the
         // password prompt appears, so it does not come out of nowhere, and no
         // hook at all so a slow game says why.

@@ -124,7 +124,7 @@ jobs:
       # are DXVK's on top of that. Homebrew's glslang still ships the
       # glslangValidator name DXVK's meson looks for by find_program.
       - name: Install the Windows toolchain
-        run: brew install mingw-w64 meson ninja glslang cmake
+        run: brew install mingw-w64 meson ninja glslang
 
       - name: Build the Steam stub
         run: make steam-stub
@@ -158,10 +158,6 @@ jobs:
       # cross-compiles them, which is the slow step of the whole job.
       - name: Build DXVK
         run: make dxvk
-
-      # Upstream's tag with our patches: a small clone and a short build.
-      - name: Build x87sidecar
-        run: make x87sidecar
 
       # ROMetal compiles its shaders with Xcode's Metal compiler, which from
       # Xcode 26 is a component of its own: the binary is a stub until it has

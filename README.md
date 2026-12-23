@@ -127,10 +127,8 @@ lives in **[docs/](docs/)**:
   — the Wine patches and runtime tooling this one's is built with, the mtld3d
   and library overlays it carries, and the Rosetta work behind it.
 - **x87sidecar** — [athei/x87sidecar](https://github.com/athei/x87sidecar) — the
-  x87 hook the runtime re-execs into; releases ship it built from
-  the tag in `Packaging/X87Sidecar/source-lock.json` with
-  [our patch](docs/x87-translation.md#hot-pages); a build without it falls back
-  to that project's own release. Built on
+  x87 hook the runtime re-execs into; the bundled binary is that project's
+  release, tracked in `Packaging/X87Sidecar/x87sidecar-lock.json`. Built on
   [Lifeisawful/rosettax87_jit](https://github.com/Lifeisawful/rosettax87_jit).
 - **rosettax87_jit** — [Lifeisawful/rosettax87_jit](https://github.com/Lifeisawful/rosettax87_jit)
   — the alternative x87 hook behind ⌥; the bundled binaries are WoWSilicon's,

@@ -10,7 +10,6 @@ make restore        # -> .wine-runtime, the pinned Wine tree (once)
 make runtime        # -> .wine-runtime built from source instead (see below)
 make steam-stub     # -> .steam-stub, the cross-compiled Steam stub (once)
 make dxvk           # -> .d9vk, DXVK's d3d9.dll built from source (see below)
-make x87sidecar     # -> .x87sidecar, x87sidecar with our patch (docs/x87-translation.md)
 make kosmickrisp    # -> .kosmickrisp, the Vulkan loader and driver for the
                     #    runtime, built from source (see kosmickrisp.md)
 make                # -> ROSilicon.app in this folder
