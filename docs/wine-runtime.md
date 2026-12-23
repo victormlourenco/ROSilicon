@@ -106,5 +106,4 @@ on by default, with either x87 hook or none.
 The arm64 code it injects is assembled from
 [hot_pages.s](../tools/wine-runtime/hot-pages/hot_pages.s) by `gen.py` beside it,
 whose output goes into `rosetta.c`. `make hot-pages-test` checks that the two
-agree and tries the patch on this Mac's Rosetta without building Wine; the
-*hot-pages* workflow does the same on the macOS versions GitHub has.
+agree and tries the patch on this Mac's Rosetta without building Wine.
