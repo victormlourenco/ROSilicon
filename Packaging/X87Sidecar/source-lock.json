@@ -1,9 +1,0 @@
-{
-  "schemaVersion": 1,
-  "repository": "https://github.com/athei/x87sidecar",
-  "tag": "v1.9.1",
-  "commit": "03581e1b5e8465c9e78cea7c20652736a0e02f0a",
-  "patches": [
-    "patches/0001-leave-hot-jit-pages-writable.patch"
-  ]
-}

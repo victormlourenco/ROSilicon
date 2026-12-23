@@ -28,7 +28,6 @@ STEAM_STUB   ?= $(CURDIR)/.steam-stub
 D9VK         ?= $(CURDIR)/.d9vk
 KOSMICKRISP  ?= $(CURDIR)/.kosmickrisp
 ROMETAL      ?= $(CURDIR)/.rometal
-X87SIDECAR   ?= $(CURDIR)/.x87sidecar
 
 STEAM_STUB_EXE := $(STEAM_STUB)/steam_stub.exe
 STEAM_STUB_SRC := tools/steam-stub/steam_stub.c tools/steam-stub/build.sh
@@ -47,23 +46,18 @@ KOSMICKRISP_DYLIB := $(KOSMICKRISP)/libvulkan_kosmickrisp.dylib
 KOSMICKRISP_SRC   := tools/kosmickrisp/build.sh Packaging/KosmicKrisp/source-lock.json \
                      $(wildcard Packaging/KosmicKrisp/patches/*.patch)
 
-X87SIDECAR_BIN := $(X87SIDECAR)/x87sidecar
-X87SIDECAR_SRC := tools/x87sidecar/build.sh Packaging/X87Sidecar/source-lock.json \
-                  $(wildcard Packaging/X87Sidecar/patches/*.patch)
-
 # ROMetal, the renderer in Renderer/. Built from this repository in seconds by
 # Renderer/Makefile, which rebuilds it when a source changes.
 
 # build.sh reads these out of the environment; unset and empty both mean "here".
-export APP_OUT WINE_RUNTIME STEAM_STUB D9VK ROMETAL X87SIDECAR
+export APP_OUT WINE_RUNTIME STEAM_STUB D9VK ROMETAL
 
 .DEFAULT_GOAL := app
 .PHONY: all app app-no-wine dmg run test clean help validate_wine_runtime \
         validate_steam_stub update-mtld3d update-x87sidecar update-moltenvk restore runtime \
         release-runtime bundle steam-stub steam-stub-toolchain \
         validate_d9vk dxvk dxvk-toolchain d9vk d9vk-toolchain \
-        kosmickrisp kosmickrisp-toolchain rometal rometal-test rometal-bench validate_rometal \
-        x87sidecar x87sidecar-toolchain x87sidecar-test validate_x87sidecar
+        kosmickrisp kosmickrisp-toolchain rometal rometal-test rometal-bench validate_rometal
 
 # Everything the app can ship, then the app and the disk image holding it.
 #
@@ -81,7 +75,6 @@ export APP_OUT WINE_RUNTIME STEAM_STUB D9VK ROMETAL X87SIDECAR
 # `make runtime` for that.
 all:
 	$(MAKE) dxvk
-	$(MAKE) x87sidecar
 	$(MAKE) rometal
 	$(MAKE) kosmickrisp
 	$(MAKE) $(WINE_RUNTIME)/bin/wine
@@ -90,16 +83,16 @@ all:
 # Note this is not what ./build.sh on its own does — that packs a .dmg too.
 # Laying the disk image out drives the Finder and takes a while, so the bare
 # .app is the default for the edit-build-run loop.
-app: $(STEAM_STUB_EXE) $(X87SIDECAR_BIN)
+app: $(STEAM_STUB_EXE)
 	./build.sh --no-dmg
 
 # The same, minus the Wine runtime: seconds quicker and enough for work on the
 # UI, but the app it builds cannot install.
-app-no-wine: $(STEAM_STUB_EXE) $(X87SIDECAR_BIN)
+app-no-wine: $(STEAM_STUB_EXE)
 	./build.sh --no-dmg --no-wine
 
 # The .app and the .dmg to hand to someone else, named after VERSION.
-dmg: $(STEAM_STUB_EXE) $(X87SIDECAR_BIN)
+dmg: $(STEAM_STUB_EXE)
 	./build.sh
 
 run: app
@@ -117,7 +110,7 @@ test:
 # does `make d9vk`. Only this folder's copies go: a WINE_RUNTIME, STEAM_STUB or
 # D9VK pointed elsewhere is left alone.
 clean:
-	rm -rf .build .wine-runtime .steam-stub .d9vk .kosmickrisp .rometal .rometal-build .x87sidecar "$(OUT)/$(APP_NAME).app" "$(OUT)"/$(APP_NAME)-*.dmg
+	rm -rf .build .wine-runtime .steam-stub .d9vk .kosmickrisp .rometal .rometal-build "$(OUT)/$(APP_NAME).app" "$(OUT)"/$(APP_NAME)-*.dmg
 
 help:
 	@echo "The main ones"
@@ -125,7 +118,6 @@ help:
 	@echo "  make bundle      check what is built, then the .app and the .dmg"
 	@echo "  make dxvk        build DXVK's d3d9.dll, one per Vulkan driver, into .d9vk"
 	@echo "  make kosmickrisp build the Vulkan loader and KosmicKrisp into .kosmickrisp"
-	@echo "  make x87sidecar  build x87sidecar with our patches into .x87sidecar"
 	@echo "  make rometal     build ROMetal (Renderer/, see Renderer/Makefile) into .rometal"
 	@echo "  make runtime     build the Wine runtime from source into .wine-runtime"
 	@echo "  make clean       remove the build products"
@@ -145,7 +137,7 @@ help:
 	@echo "  make rometal-test  run ROMetal's pixel tests (D3D9 and DX7) under the Wine runtime"
 	@echo "  make rometal-bench time ROMetal against DXVK on a Ragnarok-shaped load"
 	@echo "  make <name>-toolchain  install what that build needs, with Homebrew"
-	@echo "                   (steam-stub, dxvk, kosmickrisp, x87sidecar)"
+	@echo "                   (steam-stub, dxvk, kosmickrisp)"
 	@echo
 	@echo "APP_OUT=<dir>      builds somewhere other than this folder."
 	@echo "WINE_RUNTIME=<dir> ships a Wine tree other than .wine-runtime."
@@ -234,27 +226,6 @@ dxvk-toolchain:
 
 d9vk-toolchain: dxvk-toolchain
 
-# x87sidecar with our patches, built into .x87sidecar from the tag
-# Packaging/X87Sidecar/source-lock.json pins. Seconds rather than DXVK's minutes, and the
-# client hangs at startup without it, so every app target asks for it. Needs
-# CMake and Ninja (make x87sidecar-toolchain).
-$(X87SIDECAR_BIN): $(X87SIDECAR_SRC)
-	@tools/x87sidecar/build.sh --output "$@"
-
-x87sidecar: $(X87SIDECAR_BIN)
-
-# Installs CMake and Ninja with Homebrew, then builds.
-x87sidecar-toolchain:
-	@tools/x87sidecar/build.sh --install --output "$(X87SIDECAR_BIN)"
-
-# The hot-pages patch against the Rosetta of this Mac: the places it hooks, on
-# the runtime and on altered copies, then a run with and without it.
-x87sidecar-test:
-	@tools/x87sidecar/build.sh --test --output "$(X87SIDECAR_BIN)"
-
-validate_x87sidecar:
-	@tools/x87sidecar/validate.sh --sidecar "$(X87SIDECAR_BIN)"
-
 # ROMetal: d3d9.dll and ddraw.dll (the client's DirectX 9 and DirectX 7
 # renderers), their bridge rometal.dll and the Metal unixlib rometal.so, all
 # from Renderer/, whose own Makefile builds and tests it. A couple of
@@ -299,5 +270,4 @@ kosmickrisp-toolchain:
 # them rather than failing on their absence. Building DXVK here is what keeps a
 # release off the checked-in fallback that an ordinary `make` is allowed to use.
 bundle: validate_wine_runtime $(STEAM_STUB_EXE) validate_steam_stub \
-        $(D9VK_DLL) $(D9VK_KK_DLL) validate_d9vk rometal validate_rometal \
-        $(X87SIDECAR_BIN) validate_x87sidecar dmg
+        $(D9VK_DLL) $(D9VK_KK_DLL) validate_d9vk rometal validate_rometal dmg

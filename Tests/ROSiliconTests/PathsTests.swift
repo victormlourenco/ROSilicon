@@ -221,14 +221,6 @@ struct PathsTests {
         #expect(X87Backend.disabled.bundledLocation == nil)
     }
 
-    /// Only our x87sidecar knows the option that keeps the client from hanging
-    /// at startup, and it has to be asked for it.
-    @Test func onlyTheSidecarIsAskedToLeaveHotPagesWritable() {
-        #expect(X87Backend.sidecar.gameVariables == ["X87_JIT_HOT_PAGES": "1"])
-        #expect(X87Backend.rosettaX87JIT.gameVariables.isEmpty)
-        #expect(X87Backend.disabled.gameVariables.isEmpty)
-    }
-
     // MARK: - Macs too old for a hook
 
     /// Both hooks patch Rosetta's x87 translation from outside the process,
