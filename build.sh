@@ -1,28 +1,21 @@
 #!/bin/bash
 # Builds ROSilicon.app from the Swift package, and a .dmg holding it beside a
-# shortcut to /Applications to drag it onto. The app carries the Wine runtime,
-# DXVK, x87sidecar and the Steam stub, and installs into
-# ~/Library/Application Support/ROSilicon, so it downloads nothing but the game
-# client and can be moved anywhere once built.
+# shortcut to /Applications to drag it onto. The app carries the arm64 Wine
+# runtime, ROMetal and the Steam stub, and installs into
+# ~/Library/Application Support/ROSilicon-arm64, so it downloads nothing but the
+# game client and can be moved anywhere once built.
 #
-# Set APP_OUT to build somewhere other than this folder and WINE_RUNTIME to take
-# the Wine tree from somewhere other than .wine-runtime. D9VK points at a folder
-# holding a d3d9.dll built by tools/d9vk/build.sh, which is used in preference
-# to the checked-in one. ROMETAL points at a ROMetal staged by
-# tools/rometal/build.sh (make rometal), which is optional: without one the
-# app ships without it and its picker hides itself. Pass --no-dmg to build only
-# the .app, and --no-wine to
-# leave the Wine runtime out — quick for working on the UI, but the resulting
-# app cannot install.
+# Set APP_OUT to build somewhere other than this folder, WINE_RUNTIME to take
+# the Wine tree from somewhere other than .wine-runtime-arm64, ROMETAL for a
+# ROMetal other than .rometal's and STEAM_STUB for a stub other than
+# .steam-stub's. Pass --no-dmg to build only the .app, and --no-wine to leave
+# the Wine runtime out — quick for working on the UI, but the resulting app
+# cannot install.
 #
-# WINE_RUNTIME may be the arm64 runtime (make runtime-arm64), which this tells
-# from the tree itself: the app then needs macOS 27, carries no x87 hook and no
-# DXVK, and cannot do without ROMetal.
 # CODESIGN_IDENTITY signs the app with that certificate and the hardened
-# runtime instead of ad hoc, for notarizing; it is for the arm64 runtime only.
-# NOTARY_PROFILE, with it, names the notarytool keychain profile the app and the
-# disk image are then notarized with (tools/notarize.sh), which uploads both to
-# Apple. The arm64 disk image is named -macos27, so one release can hold both.
+# runtime instead of ad hoc, for notarizing. NOTARY_PROFILE, with it, names the
+# notarytool keychain profile the app and the disk image are then notarized with
+# (tools/notarize.sh), which uploads both to Apple.
 set -euo pipefail
 
 cd "$(dirname "$0")"
@@ -48,26 +41,18 @@ for arg in "$@"; do
     esac
 done
 
-WINE_RUNTIME="${WINE_RUNTIME:-$PKG/.wine-runtime}"
+WINE_RUNTIME="${WINE_RUNTIME:-$PKG/.wine-runtime-arm64}"
 if [[ "$COPY_WINE" == 1 && ! -x "$WINE_RUNTIME/bin/wine" ]]; then
     echo "error: no Wine runtime at $WINE_RUNTIME" >&2
-    echo "       run 'make restore' to fetch the pinned one, or pass --no-wine" >&2
+    echo "       run 'make runtime' to build it, or pass --no-wine" >&2
+    exit 1
+fi
+if [[ "$COPY_WINE" == 1 && ! -d "$WINE_RUNTIME/lib/wine/aarch64-unix" ]]; then
+    echo "error: the Wine runtime at $WINE_RUNTIME is not an arm64 one" >&2
     exit 1
 fi
 
-# Which side of ROMetal goes in, and which macOS the app asks for, follow from
-# what the runtime was built for.
-WINE_UNIX="x86_64-unix"
-if [[ "$COPY_WINE" == 1 && -d "$WINE_RUNTIME/lib/wine/aarch64-unix" ]]; then
-    WINE_UNIX="aarch64-unix"
-fi
 CODESIGN_IDENTITY="${CODESIGN_IDENTITY:--}"
-if [[ "$CODESIGN_IDENTITY" != "-" && "$WINE_UNIX" != "aarch64-unix" ]]; then
-    echo "error: CODESIGN_IDENTITY needs the arm64 runtime: the x86_64 one relies on" >&2
-    echo "       DYLD_LIBRARY_PATH, which the hardened runtime drops" >&2
-    exit 1
-fi
-
 NOTARY_PROFILE="${NOTARY_PROFILE:-}"
 if [[ -n "$NOTARY_PROFILE" && "$CODESIGN_IDENTITY" == "-" ]]; then
     echo "error: NOTARY_PROFILE needs CODESIGN_IDENTITY: Apple notarizes no ad-hoc signature" >&2
@@ -93,10 +78,9 @@ command -v swift >/dev/null 2>&1 || {
 echo "==> building (release)"
 # macOS chooses a window's appearance from the SDK the binary says it was
 # linked against, and SwiftPM writes the deployment target into that field
-# rather than the real SDK — so the app is handed the pre-26 look: the old
-# smaller window buttons, and legacy styling for the standard controls. The
-# deployment target is still what Package.swift asks for; only the SDK the
-# binary reports is corrected, to the one actually building it.
+# rather than the real SDK. The deployment target is still what Package.swift
+# asks for; only the SDK the binary reports is corrected, to the one actually
+# building it.
 MIN_MACOS="$(swift package --package-path "$PKG" dump-package | tr -d ' \n' \
     | sed -n 's/.*"platformName":"macos","version":"\([0-9.]*\)".*/\1/p')"
 if [[ -z "$MIN_MACOS" ]]; then
@@ -104,113 +88,36 @@ if [[ -z "$MIN_MACOS" ]]; then
     exit 1
 fi
 SDK_MACOS="$(xcrun --show-sdk-version --sdk macosx)"
-# The interface is built on Liquid Glass, which arrives in the macOS 26 SDK. An
-# older Xcode cannot compile this at all — the symbols are not there to refer
-# to, guarded by an availability check or not — so say which SDK is missing
-# rather than leaving a page of "cannot find 'glassEffect'" to read.
-SDK_MAJOR="${SDK_MACOS%%.*}"
-if [[ ! "$SDK_MAJOR" =~ ^[0-9]+$ ]] || (( SDK_MAJOR < 26 )); then
-    echo "error: the macOS ${SDK_MACOS:-?} SDK cannot build this" >&2
-    echo "       the interface needs the macOS 26 SDK or newer — Xcode 26+" >&2
-    echo "       (the app still runs on macOS $MIN_MACOS and up)" >&2
-    exit 1
-fi
 swift build -c release --package-path "$PKG" \
     -Xlinker -platform_version -Xlinker macos \
     -Xlinker "$MIN_MACOS" -Xlinker "$SDK_MACOS"
 BIN="$(swift build -c release --package-path "$PKG" --show-bin-path)/$EXECUTABLE"
 
-# DXVK, the Steam stub and x87sidecar ride inside the bundle, so the app
-# installs and runs without needing tools/ next to it.
-#
-# DXVK is the one build product with a checked-in fallback. Building it needs a
-# Windows cross-compiler and several minutes, so Resources/d9vk/d3d9.dll is kept
-# for builds that have neither: if `make d9vk` has produced one, that is what
-# ships, and otherwise the checked-in copy does. `make bundle` always builds and
-# validates its own, so a release never goes out on the fallback by accident.
-#
-# There are two, one per Vulkan driver, and each falls back on its own:
-# d3d9.dll for MoltenVK and kosmickrisp/d3d9.dll for KosmicKrisp.
-D9VK="${D9VK:-$PKG/.d9vk}"
-if [[ -f "$D9VK/d3d9.dll" ]]; then
-    DXVK="$D9VK/d3d9.dll"
-    DXVK_ORIGIN="built"
-else
-    DXVK="$PKG/Resources/d9vk/d3d9.dll"
-    DXVK_ORIGIN="checked in"
-fi
-if [[ -f "$D9VK/kosmickrisp/d3d9.dll" ]]; then
-    DXVK_KK="$D9VK/kosmickrisp/d3d9.dll"
-    DXVK_KK_ORIGIN="built"
-else
-    DXVK_KK="$PKG/Resources/d9vk/kosmickrisp/d3d9.dll"
-    DXVK_KK_ORIGIN="checked in"
-fi
-# ROMetal — Direct3D 9 straight onto Metal, built from Renderer/ and offered
-# instead of DXVK behind ⌥. No checked-in fallback: an app ships with it only
-# when make rometal has staged one, and D3D9Backend hides the picker when it is
-# absent, so a build without it is a build that simply has one backend.
+# ROMetal — the client's Direct3D 9 and 7 straight onto Metal, built from
+# Renderer/ — is the only renderer the app has.
 ROMETAL="${ROMETAL:-$PKG/.rometal}"
-if [[ -f "$ROMETAL/d3d9.dll" ]]; then
-    tools/rometal/validate.sh --rometal "$ROMETAL" >/dev/null
-    HAVE_ROMETAL=1
-else
-    HAVE_ROMETAL=0
-fi
-if [[ "$WINE_UNIX" == "aarch64-unix" && "$HAVE_ROMETAL" == 0 ]]; then
-    echo "error: no ROMetal at $ROMETAL, the only renderer of the arm64 app" >&2
+if [[ ! -f "$ROMETAL/d3d9.dll" ]]; then
+    echo "error: no ROMetal at $ROMETAL" >&2
     echo "       run 'make rometal' to build it" >&2
     exit 1
 fi
-X87_SIDECAR="$PKG/Resources/x87sidecar/x87sidecar"
-# rosettax87_jit, the x87 hook offered instead of x87sidecar behind ⌥. Its
-# loader reads libRuntimeRosettax87 from its own folder, so the two go in
-# together.
-ROSETTAX87_JIT="$PKG/Resources/rosettax87_jit"
-# The icon, as Icon Composer saves it. Both icons are built from it: macOS 26
-# reads it compiled, older macOS reads the .icns drawn from the same layer.
+tools/rometal/validate.sh --rometal "$ROMETAL" >/dev/null
+
+# The icon, as Icon Composer saves it. Both icons are built from it: the one
+# macOS draws, compiled, and the .icns the disk image wears.
 ICON_DOCUMENT="$PKG/$APP_NAME.icon"
-REQUIRED=("$ICON_DOCUMENT/icon.json")
-if [[ "$WINE_UNIX" == "x86_64-unix" ]]; then
-    REQUIRED+=("$DXVK" "$DXVK_KK" "$X87_SIDECAR" "$ROSETTAX87_JIT/runtime_loader"
-               "$ROSETTAX87_JIT/libRuntimeRosettax87" "$ROSETTAX87_JIT/LICENSE")
-fi
-for f in "${REQUIRED[@]}"; do
-    [[ -f "$f" ]] || { echo "error: $f not found" >&2; exit 1; }
-done
+[[ -f "$ICON_DOCUMENT/icon.json" ]] || { echo "error: $ICON_DOCUMENT/icon.json not found" >&2; exit 1; }
 
 echo "==> assembling $APP_NAME.app"
 rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 cp "$BIN" "$APP/Contents/MacOS/$EXECUTABLE"
-if [[ "$WINE_UNIX" == "x86_64-unix" ]]; then
-    cp "$DXVK" "$APP/Contents/Resources/d3d9.dll"
-    echo "    d3d9.dll ($DXVK_ORIGIN): $DXVK"
-    mkdir -p "$APP/Contents/Resources/kosmickrisp"
-    cp "$DXVK_KK" "$APP/Contents/Resources/kosmickrisp/d3d9.dll"
-    echo "    kosmickrisp/d3d9.dll ($DXVK_KK_ORIGIN): $DXVK_KK"
-fi
-if [[ "$HAVE_ROMETAL" == 1 ]]; then
-    mkdir -p "$APP/Contents/Resources/rometal"
-    ditto "$ROMETAL/d3d9.dll" "$APP/Contents/Resources/rometal/d3d9.dll"
-    echo "    rometal/d3d9.dll: $ROMETAL/d3d9.dll"
-    # DirectDraw 7 / Direct3D 7, for the client's DirectX 7 renderer, on the
-    # same Metal backend.
-    ditto "$ROMETAL/ddraw.dll" "$APP/Contents/Resources/rometal/ddraw.dll"
-    echo "    rometal/ddraw.dll: $ROMETAL/ddraw.dll"
-fi
+mkdir -p "$APP/Contents/Resources/rometal"
+for dll in d3d9.dll ddraw.dll; do
+    ditto "$ROMETAL/$dll" "$APP/Contents/Resources/rometal/$dll"
+    echo "    rometal/$dll: $ROMETAL/$dll"
+done
 cp "$STEAM_STUB_EXE" "$APP/Contents/Resources/steam_stub.exe"
-# Both hooks patch Rosetta, which the arm64 runtime does not run under.
-if [[ "$WINE_UNIX" == "x86_64-unix" ]]; then
-    install -m 0755 "$X87_SIDECAR" "$APP/Contents/Resources/x87sidecar"
-    # Copied, not re-signed: the loader's own ad-hoc signature carries the debugger
-    # entitlement task_for_pid needs, and the signature below seals it as a
-    # resource without touching it.
-    mkdir -p "$APP/Contents/Resources/rosettax87_jit"
-    install -m 0755 "$ROSETTAX87_JIT/runtime_loader" "$ROSETTAX87_JIT/libRuntimeRosettax87" \
-        "$APP/Contents/Resources/rosettax87_jit/"
-    cp "$ROSETTAX87_JIT/LICENSE" "$APP/Contents/Resources/rosettax87_jit/LICENSE"
-fi
 # The GPL travels with the binary: whoever gets the app gets the license.
 cp "$PKG/LICENSE" "$APP/Contents/Resources/LICENSE"
 printf 'APPL????' > "$APP/Contents/PkgInfo"
@@ -234,25 +141,18 @@ if [[ "$COPY_WINE" == 1 ]]; then
     # Ragexe. This is the last moment anything may write to the tree; the
     # signature below seals it. No Wine carries a rometal, so nothing is
     # replaced.
-    if [[ "$HAVE_ROMETAL" == 1 ]]; then
-        echo "==> overlaying the ROMetal bridge onto the bundled Wine"
-        for piece in i386-windows/rometal.dll "$WINE_UNIX/rometal.so"; do
-            ditto "$ROMETAL/wine/$piece" "$APP/Contents/Resources/Wine/lib/wine/$piece"
-            echo "    lib/wine/$piece"
-        done
-    fi
-elif [[ "$HAVE_ROMETAL" == 1 ]]; then
-    echo "==> skipping the Wine runtime (--no-wine); ROMetal has no bridge to load"
+    echo "==> overlaying the ROMetal bridge onto the bundled Wine"
+    for piece in i386-windows/rometal.dll aarch64-unix/rometal.so; do
+        ditto "$ROMETAL/wine/$piece" "$APP/Contents/Resources/Wine/lib/wine/$piece"
+        echo "    lib/wine/$piece"
+    done
 else
     echo "==> skipping the Wine runtime (--no-wine)"
 fi
 
-# The arm64 loader needs macOS 27; the launcher itself is happy with less.
-APP_MIN_MACOS="$MIN_MACOS"
-if [[ "$WINE_UNIX" == "aarch64-unix" ]]; then
-    APP_MIN_MACOS="$(plutil -extract minimumMacOS raw -o - \
-        "$WINE_RUNTIME/share/wowsilicon/runtime-lock.json")"
-fi
+# What the Wine loader needs; the launcher itself is happy with less.
+APP_MIN_MACOS="$(plutil -extract minimumMacOS raw -o - \
+    "$PKG/Packaging/WineRuntimeArm64/runtime-lock.json")"
 
 # One .lproj per language; macOS picks the reader's and falls back to English.
 LANGUAGES=()
@@ -294,17 +194,16 @@ echo "==> drawing the icon"
 swift "$PKG/makeicon.swift" "$APP/Contents/Resources/$APP_NAME.icns" \
     "$ICON_DOCUMENT" >/dev/null
 
-# macOS 26 takes the icon from the compiled document and renders it as Liquid
+# macOS takes the icon from the compiled document and renders it as Liquid
 # Glass — the shape, the shadow and the specular are the system's, which is why
-# the document holds the creature and nothing else. 14 through 25 ignore
-# CFBundleIconName and read the .icns above, so the key goes in only when the
-# catalogue was actually built. actool comes with Xcode; without it the .icns
-# carries the whole job and the build still finishes.
+# the document holds the creature and nothing else. actool comes with Xcode;
+# without it CFBundleIconName is left out, the .icns above carries the whole job
+# and the build still finishes.
 if ACTOOL="$(xcrun --find actool 2>/dev/null)"; then
     echo "==> compiling $APP_NAME.icon"
     GLASS="$(mktemp -d)"
     "$ACTOOL" "$ICON_DOCUMENT" --compile "$GLASS" --platform macosx \
-        --minimum-deployment-target 26.0 --app-icon "$APP_NAME" \
+        --minimum-deployment-target "$MIN_MACOS" --app-icon "$APP_NAME" \
         --output-partial-info-plist "$GLASS/partial.plist" \
         --output-format human-readable-text >/dev/null
     # actool writes an .icns of its own beside the catalogue, but only at two
@@ -322,9 +221,8 @@ else
 fi
 
 if [[ "$CODESIGN_IDENTITY" == "-" ]]; then
-    # Ad-hoc signature: enough for Gatekeeper to run it locally, and it must not
-    # use the hardened runtime — the launcher passes DYLD_LIBRARY_PATH down to
-    # the x86_64 Wine.
+    # Ad-hoc signature: enough to run it on this Mac. The runtime keeps the
+    # signature tools/wine-runtime-arm64/sign.sh gave it either way.
     echo "==> signing (ad-hoc)"
     codesign --force --sign - "$APP"
 else
@@ -332,9 +230,9 @@ else
     # its profile included, and is only sealed here. ROMetal's unixlib joined it
     # since, so it is signed on its own.
     echo "==> signing as $CODESIGN_IDENTITY"
-    if [[ "$HAVE_ROMETAL" == 1 ]]; then
+    if [[ "$COPY_WINE" == 1 ]]; then
         codesign --force --options runtime --timestamp --sign "$CODESIGN_IDENTITY" \
-            "$APP/Contents/Resources/Wine/lib/wine/$WINE_UNIX/rometal.so"
+            "$APP/Contents/Resources/Wine/lib/wine/aarch64-unix/rometal.so"
     fi
     codesign --force --options runtime --timestamp --sign "$CODESIGN_IDENTITY" "$APP"
 fi
@@ -352,9 +250,7 @@ echo
 echo "Built $APP"
 
 if [[ "$MAKE_DMG" == 1 ]]; then
-    DMG_SUFFIX=""
-    [[ "$WINE_UNIX" == "x86_64-unix" ]] || DMG_SUFFIX="-macos${APP_MIN_MACOS%%.*}"
-    DMG="${APP_OUT:-$PKG}/$APP_NAME-$VERSION$DMG_SUFFIX.dmg"
+    DMG="${APP_OUT:-$PKG}/$APP_NAME-$VERSION.dmg"
     echo "==> packing $(basename "$DMG")"
 
     STAGE="$(mktemp -d)"

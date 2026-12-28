@@ -43,8 +43,7 @@ struct GameKeyboardSettingsTests {
             "WINEPREFIX": "/test/An overridden prefix with spaces",
             "WINELOADER": wine.path,
             "WINESERVER": "/test/wineserver",
-            "DYLD_LIBRARY_PATH": "/test/external",
-            "X87_SIDECAR_PATH": "/test/x87sidecar",
+            "FEX_X87REDUCEDPRECISION": "1",
             "WINEDLLOVERRIDES": "d3d9=n,b",
             "WINEDEBUG": "+seh"
         ]

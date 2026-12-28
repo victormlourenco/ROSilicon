@@ -96,6 +96,34 @@ struct InstallerTests {
         #expect(await recorder.steps.items.isEmpty)
     }
 
+    /// A client an x86_64 version installed is copied, and the original stays.
+    @Test func theClientIsCopiedFromTheOtherInstallAndTheOriginalStays() async throws {
+        let temp = try TemporaryDirectory()
+        let old = Paths(root: temp.url.appending(path: "old"))
+        let new = Paths(root: temp.url.appending(path: "new"))
+        let installer = Installer(paths: new, reporter: .silent)
+        #expect(try await installer.copyClient(from: old) == false)
+
+        try temp.write(Data("client".utf8), to: "old/wine/drive_c/Gravity/Ragnarok/Ragexe.exe")
+        #expect(try await installer.copyClient(from: old))
+        #expect(try Data(contentsOf: new.ragexe) == Data("client".utf8))
+        #expect(FileManager.default.fileExists(atPath: old.ragexe.path))
+        #expect(try await installer.copyClient(from: new) == false)
+    }
+
+    /// Files someone left in the game folder are not the copy's to replace.
+    @Test func aGameFolderWithSomethingInItIsLeftAlone() async throws {
+        let temp = try TemporaryDirectory()
+        let old = Paths(root: temp.url.appending(path: "old"))
+        let new = Paths(root: temp.url.appending(path: "new"))
+        try temp.write(to: "old/wine/drive_c/Gravity/Ragnarok/Ragexe.exe")
+        let kept = try temp.write(
+            Data("mine".utf8), to: "new/wine/drive_c/Gravity/Ragnarok/ScreenShot/one.jpg")
+        #expect(try await Installer(paths: new, reporter: .silent).copyClient(from: old) == false)
+        #expect(FileManager.default.fileExists(atPath: kept.path))
+        #expect(!FileManager.default.fileExists(atPath: new.ragexe.path))
+    }
+
     // MARK: - Clearing it out
 
     @Test func clearingAnEmptyInstallRemovesNothingAndSaysSo() async throws {
@@ -182,8 +210,8 @@ struct InstallerTests {
 
     // MARK: - Where it installs
 
-    /// A folder that cannot be written to is caught before Rosetta, the
-    /// runtime check or a single byte of download.
+    /// A folder that cannot be written to is caught before the runtime
+    /// check or a single byte of download.
     @Test func anUnwritableInstallFolderIsRefusedUpFront() async throws {
         try #require(getuid() != 0, "root can write anywhere, so this proves nothing")
         let temp = try TemporaryDirectory()

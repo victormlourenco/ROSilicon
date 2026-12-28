@@ -4,7 +4,7 @@
  *
  * It holds no logic. Wine loads it as a builtin (the build stamps the builtin
  * marker into it), which is what earns it a unixlib: rometal.so, found in the
- * x86_64-unix folder beside the i386-windows folder it came from. This file
+ * aarch64-unix folder beside the i386-windows folder it came from. This file
  * does what Wine's own winecrt0 would — ask ntdll for the unixlib handle and
  * the dispatcher — so it builds with a stock mingw and no Wine import
  * libraries, then exports one function, rometal_call, for d3d9.dll to send

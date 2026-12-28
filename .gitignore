@@ -9,10 +9,7 @@
 /ROSilicon.app/
 /ROSilicon-*.dmg
 
-# The Wine tree the app ships (make restore)
-/.wine-runtime/
-
-# The native arm64 one (make runtime-arm64), and the provisioning profiles its
+# The Wine tree the app ships (make runtime), and the provisioning profiles its
 # loader is signed with
 /.wine-runtime-arm64/
 *.provisionprofile
@@ -20,16 +17,13 @@
 # The Steam stub the app ships (make steam-stub)
 /.steam-stub/
 
-# The d3d9.dll tools/d9vk/build.sh produces (make d9vk); without one, build.sh
-# falls back to the copy checked in under Resources/d9vk
-/.d9vk/
-
-# The Vulkan loader and KosmicKrisp tools/kosmickrisp/build.sh produces
-# (make kosmickrisp), which make runtime takes until a published runtime has them
-/.kosmickrisp/
-
 # ROMetal as tools/rometal/build.sh stages it (make rometal), and its build and
-# test leftovers. No checked-in fallback: without a staging the app ships
-# without ROMetal
+# test leftovers
 /.rometal/
 /.rometal-build/
+
+# What the x86_64 builds of other branches leave in this folder; nothing here
+# makes or removes them
+/.wine-runtime/
+/.d9vk/
+/.kosmickrisp/

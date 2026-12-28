@@ -1,7 +1,6 @@
 // A Ragnarok-shaped Direct3D 9 benchmark: per frame, 3,000 one-quad
 // DrawPrimitiveUP sprites, 30% of them world-transformed 3D sprites and the
-// rest pre-transformed 2D ones, with a texture change every four. The same
-// shape docs/dxvk.md measures DXVK with.
+// rest pre-transformed 2D ones, with a texture change every four.
 //
 // Presentation is paced to the display even at D3DPRESENT_INTERVAL_IMMEDIATE,
 // so only every 10th frame presents; the time is CPU time per frame over all

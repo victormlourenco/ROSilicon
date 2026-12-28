@@ -1,6 +1,6 @@
 import Foundation
 
-/// Anti-aliasing in ROMetal, chosen behind ⌥ once ROMetal is the backend.
+/// Anti-aliasing in ROMetal, chosen in the ROMetal settings.
 ///
 /// FXAA smooths the jagged edges of the 3D world — ground, buildings,
 /// models, characters — and nothing else: ROMetal runs it once the game has

@@ -41,8 +41,8 @@ done
 
 # Wine dlopen()s these by the name configure records. A path from the module
 # that asks, not a leaf name: the hardened runtime the loader is signed with
-# drops DYLD_LIBRARY_PATH, which is how the x86_64 runtime finds its own.
-sonames=(ac_cv_lib_soname_vulkan="@loader_path/../../external/libMoltenVK.dylib")
+# drops DYLD_LIBRARY_PATH.
+sonames=()
 for package in freetype gnutls; do
   id="$(otool -D "$brew_prefix/opt/$package/lib/lib$package.dylib" | awk 'NR == 2 {print $1}')"
   [[ -n "$id" ]] || die "no lib$package.dylib under $brew_prefix"
@@ -55,21 +55,23 @@ step "configuring Wine $(lock .wine.version)"
 "$source/configure" \
   --prefix="$install" --host=aarch64-apple-darwin \
   --enable-archs=arm64ec,aarch64,i386 --with-mingw="$mingw/bin/clang" --disable-tests \
-  --with-coreaudio --with-freetype --with-gnutls --with-vulkan \
+  --with-coreaudio --with-freetype --with-gnutls \
   --without-alsa --without-capi --without-cups --without-dbus --without-ffmpeg \
   --without-fontconfig --without-gettext --without-gphoto --without-gssapi \
   --without-gstreamer --without-hwloc --without-inotify --without-krb5 \
   --without-netapi --without-opencl --without-opengl --without-oss --without-pcap \
   --without-pcsclite --without-pulse --without-sane --without-sdl --without-udev \
-  --without-usb --without-v4l2 --without-wayland --without-x \
+  --without-usb --without-v4l2 --without-vulkan --without-wayland --without-x \
   CC="clang -arch arm64" CFLAGS="-O2" CROSSCFLAGS="-O2" \
   CPPFLAGS="-I$brew_prefix/include" LDFLAGS="-L$brew_prefix/lib" \
   CODESIGN_IDENTITY=- PROVISIONING_PROFILE= \
   "${sonames[@]}" > "$work/configure.log" 2>&1 || { tail -30 "$work/configure.log" >&2; exit 1; }
-for name in FREETYPE GNUTLS VULKAN; do
+for name in FREETYPE GNUTLS; do
   grep -q "^#define SONAME_LIB$name \"@loader_path/../../external/" include/config.h \
     || die "configure did not take SONAME_LIB$name; see $work/configure.log"
 done
+# ROMetal draws straight onto Metal, so the runtime carries no Vulkan driver.
+! grep -q '^#define SONAME_LIBVULKAN' include/config.h || die "configure found a Vulkan library"
 
 step "building Wine with $jobs jobs"
 make -j "$jobs" > "$work/make.log" 2>&1 || { grep -nE 'error|Error' "$work/make.log" | tail -30 >&2; exit 1; }

@@ -41,7 +41,6 @@ expected=(
     "d3d9.dll"$'\t'"*PE32 executable*DLL*80386*"
     "ddraw.dll"$'\t'"*PE32 executable*DLL*80386*"
     "wine/i386-windows/rometal.dll"$'\t'"*PE32 executable*DLL*80386*"
-    "wine/x86_64-unix/rometal.so"$'\t'"*Mach-O*64-bit*x86_64*"
     "wine/aarch64-unix/rometal.so"$'\t'"*Mach-O*64-bit*arm64*"
 )
 for entry in "${expected[@]}"; do
@@ -111,12 +110,10 @@ if missing:
 print("    d3d9.dll exports %d entry points, ddraw.dll %d; rometal.dll is a Wine builtin" % (len(d3d9), len(ddraw)))
 EOF
 
-for folder in x86_64-unix aarch64-unix; do
-    for symbol in ___wine_unix_call_funcs ___wine_unix_call_wow64_funcs; do
-        nm -gU "$rometal/wine/$folder/rometal.so" | grep -q " $symbol\$" || {
-            echo "$folder/rometal.so does not export ${symbol#_}" >&2
-            exit 1
-        }
-    done
+for symbol in ___wine_unix_call_funcs ___wine_unix_call_wow64_funcs; do
+    nm -gU "$rometal/wine/aarch64-unix/rometal.so" | grep -q " $symbol\$" || {
+        echo "rometal.so does not export ${symbol#_}" >&2
+        exit 1
+    }
 done
 echo "    rometal.so exports both unix call tables"

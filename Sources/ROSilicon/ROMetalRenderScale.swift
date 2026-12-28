@@ -1,7 +1,7 @@
 import Foundation
 
-/// How many times the client's resolution ROMetal draws at, chosen behind ⌥
-/// once ROMetal is the backend.
+/// How many times the client's resolution ROMetal draws at, chosen in the
+/// ROMetal settings.
 ///
 /// The client still runs at its own resolution and never sees the
 /// difference: ROMetal draws the backbuffer, and the targets its size, at this

@@ -1,7 +1,7 @@
 /*
  * ROMetal wire protocol: what the PE d3d9.dll hands the Metal unixlib.
  *
- * Shared, byte for byte, by an i686 PE compiled with mingw and an x86_64
+ * Shared, byte for byte, by an i686 PE compiled with mingw and an arm64
  * Mach-O compiled with clang, which is why it holds nothing whose size or
  * alignment differs between them: no pointers (a guest address travels as a
  * uint32_t, which is all a 32-bit PE has), no long, no enums in structs, and

@@ -20,9 +20,6 @@
 "menu.reinstall_client" = "Reinstall Game Client…";
 "menu.client_url" = "Client URL…";
 "menu.metal_hud" = "Show Metal Frame-Rate Overlay";
-"menu.d3d9_backend" = "Direct3D 9 Backend";
-"menu.d3d9_backend.dxvk" = "DXVK";
-"menu.d3d9_backend.rometal" = "ROMetal (Default)";
 "menu.rometal_settings" = "ROMetal Settings…";
 "rometal_settings.title" = "ROMetal Settings";
 "rometal_settings.explanation" = "Picture-quality options for the ROMetal backend. They apply the next time you press Play.";
@@ -46,15 +43,6 @@
 "menu.frame_cap.off" = "Off (match the display)";
 "menu.frame_cap.fps" = "%d fps";
 "help.frame_cap" = "Caps how many frames a second the game draws. The game's world moves about 60 times a second, so 60 fps looks almost the same while using less power, keeping the Mac cooler and the battery lasting longer. Camera turns are smoother with no limit.";
-"help.d3d9_backend" = "What turns the game's Direct3D 9 into Metal. DXVK goes through Vulkan; ROMetal, the default, is built for Ragnarok and goes straight to Metal. Takes effect the next time you press Play.";
-"menu.vulkan_driver" = "Vulkan Driver";
-"menu.vulkan_driver.kosmickrisp" = "KosmicKrisp";
-"menu.vulkan_driver.moltenvk" = "MoltenVK (Default)";
-"help.vulkan_driver" = "The driver DXVK renders through, each with its own build of it. Takes effect the next time you press Play.";
-"menu.x87_backend" = "x87 Translation";
-"menu.x87_backend.sidecar" = "x87sidecar (Default)";
-"menu.x87_backend.rosettax87_jit" = "rosettax87_jit (Asks for Your Password)";
-"menu.x87_backend.disabled" = "None (Stock Rosetta)";
 "menu.command_shortcuts" = "Use ⌘ for Game Shortcuts";
 "help.command_shortcuts" = "Pass ⌘A/C/V/X/Z to the game as Alt shortcuts instead of Mac editing commands. Use Control for text editing. Applies on the next game launch; turn off to restore Mac editing commands.";
 "menu.function_keys" = "Use F1–F12 as Function Keys in Game";
@@ -89,7 +77,7 @@
 "sheet.wine_debug.explanation" = "What WINEDEBUG is set to when the game starts. The default, -all, keeps Wine quiet; try +seh,+tid or warn+all when chasing a crash. Takes effect on the next launch.";
 "sheet.wine_debug.field" = "WINEDEBUG";
 "sheet.environment.title" = "Additional environment variables";
-"sheet.environment.explanation" = "NAME=value pairs separated by ; — for example DXVK_HUD=fps;WINEESYNC=1. They are set last, so they override the launcher's own. Takes effect on the next launch.";
+"sheet.environment.explanation" = "NAME=value pairs separated by ; — for example ROMETAL_STATS=1;ROMETAL_LOG=2. They are set last, so they override the launcher's own. Takes effect on the next launch.";
 "sheet.environment.field" = "Variables";
 "sheet.reset" = "Reset to Default";
 "sheet.done" = "Done";
@@ -116,15 +104,11 @@
 "error.default_profile_not_deletable" = "The default profile cannot be deleted";
 
 /* Checklist */
-"item.rosetta" = "Rosetta 2";
 "item.wine" = "Wine runtime";
 "item.prefix" = "Wine prefix";
 "item.client" = "Game client";
 "detail.wine_version" = "Wine %@";
 "detail.not_installed" = "not installed";
-"detail.rosetta_installed" = "installed";
-"detail.rosetta_needs_apple_silicon" = "needs an Apple Silicon Mac";
-"detail.incomplete_install_again" = "incomplete — install again";
 "detail.not_created" = "not created";
 "detail.incomplete" = "incomplete";
 "detail.client_dated" = "Ragexe.exe — %@";
@@ -138,8 +122,6 @@
 
 /* Steps */
 "step.checking_wine" = "Checking Wine %@";
-"step.checking_rosetta" = "Checking Rosetta 2";
-"step.checking_sidecar" = "Checking x87sidecar";
 "step.creating_prefix" = "Creating the Wine prefix";
 "step.checking_download" = "Checking the client download";
 "step.downloading_client" = "Downloading the game client";
@@ -155,12 +137,8 @@
 /* Log */
 "log.installing_into" = "Installing into %@";
 "log.ready" = "Ready. Press Play.";
-"log.removing_old" = "Removing %@, left over from an older install — the app carries it now";
 "log.using_wine" = "Using %@";
 "log.unknown_wine_version" = "an unknown Wine version";
-"log.rosetta_ok" = "Rosetta 2 is installed";
-"log.sidecar_ok" = "x87sidecar supports the installed Rosetta";
-"log.sidecar_unsupported" = "Warning: x87sidecar reports this Rosetta build is unsupported; the game may run slowly";
 "log.prefix_exists" = "Wine prefix already at %@";
 "log.creating_prefix" = "Creating the Wine prefix at %@";
 "log.prefix_ready" = "Wine prefix ready";
@@ -180,16 +158,10 @@
 "log.removed" = "(removed)";
 "log.launching" = "Launching the client…";
 "log.metal_hud" = "Metal frame-rate overlay on.";
-"log.d3d9_backend" = "Direct3D 9 backend: %@.";
 "log.render_scale" = "ROMetal render scale: %d×.";
 "log.aa_fxaa" = "ROMetal anti-aliasing: FXAA.";
 "log.sprites" = "ROMetal sprite upscaling: %@.";
 "log.frame_cap" = "ROMetal frame rate limit: %d fps.";
-"log.vulkan_driver" = "Vulkan driver: %@.";
-"log.rosettax87_jit" = "x87 code runs under rosettax87_jit — macOS asks for your password to let it attach to the game.";
-"log.x87_disabled" = "No accelerated x87 translation: the client's x87 code runs under stock Rosetta, more slowly.";
-"log.native_wine" = "Native arm64 Wine: the client's x86 code runs under FEX, without Rosetta 2.";
-"log.x87_needs_macos" = "Accelerated x87 translation needs macOS %d or later: the client's x87 code runs under stock Rosetta, more slowly.";
 "log.command_shortcuts_on" = "Game Command shortcuts on: the Mac Edit menu is disabled for Ragexe.exe.";
 "log.command_shortcuts_off" = "Game Command shortcuts off: Mac editing commands restored for Ragexe.exe.";
 "log.function_keys_standard" = "Function keys: F1–F12 for the game, restored when it closes";
@@ -210,9 +182,6 @@
 "error.root_not_writable" = "%@ is not writable — check the permissions on it";
 "error.wine_running" = "Wine is still running — quit the game and try again";
 "error.wine_runtime_missing" = "No Wine runtime at %@ — this build of the app was made without one (make bundle)";
-"error.sidecar_missing" = "x87sidecar not found under %@ — install again";
-"error.rosetta_missing" = "Rosetta 2 is not installed — the game client is x86 code and cannot run without it. Install it in the Terminal with: %@";
-"error.not_apple_silicon" = "This is not an Apple Silicon Mac — the launcher needs Apple Silicon and Rosetta 2";
 "error.bundled_tool_missing" = "%1$@ is missing from %2$@ — rebuild the app with build.sh";
 "error.missing_wine" = "Wine not found at %@ — install first";
 "error.missing_file" = "%1$@ not found at %2$@";

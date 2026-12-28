@@ -14,18 +14,12 @@ enum InstallError: LocalizedError {
     case rootNotWritable(URL)
     case wineRunning
     case wineRuntimeMissing(URL)
-    case sidecarMissing(URL)
-    case rosettaMissing
-    case notAppleSilicon
 
     var errorDescription: String? {
         switch self {
         case .rootNotWritable(let url): Strings.errorRootNotWritable(url.path)
         case .wineRunning: Strings.errorWineRunning
         case .wineRuntimeMissing(let url): Strings.errorWineRuntimeMissing(url.path)
-        case .sidecarMissing(let url): Strings.errorSidecarMissing(url.path)
-        case .rosettaMissing: Strings.errorRosettaMissing(Rosetta.installCommand)
-        case .notAppleSilicon: Strings.errorNotAppleSilicon
         }
     }
 }
@@ -50,9 +44,7 @@ struct Installer: Sendable {
             throw InstallError.wineRunning
         }
 
-        try await verifyRosetta()
         try await checkBundle()
-        try await probeSidecar()
         try await createPrefix()
         // Outside createPrefix's early return: repairs of existing prefixes
         // must apply the saved choice just like a new installation does.
@@ -65,25 +57,11 @@ struct Installer: Sendable {
         await reporter.log(Strings.logReady)
     }
 
-    // MARK: - Prerequisites
-
-    /// Checks Rosetta before a byte is downloaded, so a Mac without it hears
-    /// about it in a second rather than after several gigabytes.
-    func verifyRosetta() async throws {
-        guard WineArchitecture.bundled.usesRosetta else { return }
-        await reporter.step(Strings.stepCheckingRosetta)
-        switch await Rosetta.verify() {
-        case .ready: await reporter.log(Strings.logRosettaOK)
-        case .missing: throw InstallError.rosettaMissing
-        case .notAppleSilicon: throw InstallError.notAppleSilicon
-        }
-    }
-
     // MARK: - 1. What the app carries
 
-    /// Nothing to install: Wine, DXVK, the Steam stub and x87sidecar all run
-    /// from inside the app bundle, patched and signed by `build.sh`. This
-    /// checks they are there and says which Wine it is.
+    /// Nothing to install: Wine, ROMetal and the Steam stub all run from inside
+    /// the app bundle, where `build.sh` put them. This checks they are there
+    /// and says which Wine it is.
     func checkBundle() async throws {
         guard let bundled = Paths.bundledWineVersion,
               FileManager.default.isExecutableFile(atPath: paths.wine.path)
@@ -101,34 +79,6 @@ struct Installer: Sendable {
         let version = try? await Shell.check(
             paths.wine, ["--version"], environment: paths.wineEnvironment())
         await reporter.log(Strings.logUsingWine(version ?? Strings.logUnknownWineVersion))
-
-        // Older installs kept their own copies under the install folder: up to
-        // 0.0.3 a whole WoWSilicon.app, downloaded on first run, and a tools/
-        // folder beside it. Gigabytes of nothing now.
-        for stale in ["WoWSilicon.app", "wine-runtime", "tools"] {
-            let url = paths.root.appending(path: stale)
-            guard FileManager.default.fileExists(atPath: url.path) else { continue }
-            await reporter.log(Strings.logRemovingOld(stale))
-            try? FileManager.default.removeItem(at: url)
-        }
-    }
-
-    /// Validates the x87 hook against the Rosetta build actually installed.
-    func probeSidecar() async throws {
-        guard WineArchitecture.bundled.usesRosetta else { return }
-        // Before macOS 26 no hook runs, so there is nothing to probe and a
-        // missing one is not a reason to refuse the install: the client goes
-        // under stock Rosetta either way.
-        guard X87Backend.isSupportedHere else {
-            await reporter.log(Strings.logX87NeedsMacOS(X87Backend.firstSupportedMacOS))
-            return
-        }
-        guard let sidecar = Paths.x87Sidecar else {
-            throw InstallError.sidecarMissing(Paths.bundledTools)
-        }
-        await reporter.step(Strings.stepCheckingSidecar)
-        let status = try? await Shell.run(sidecar, ["--probe"])
-        await reporter.log(status == 0 ? Strings.logSidecarOK : Strings.logSidecarUnsupported)
     }
 
     // MARK: - 2. The Wine prefix
@@ -146,7 +96,7 @@ struct Installer: Sendable {
         // the install that puts the missing DLLs back and return success
         // having done nothing. Dropping the stamp is what turns the run below
         // into a repair. Nothing of the user's goes with it — wineboot leaves
-        // every file that is not one of its own placeholders alone, DXVK's
+        // every file that is not one of its own placeholders alone, ROMetal's
         // d3d9.dll included.
         try? FileManager.default.removeItem(at: paths.prefixUpdateStamp)
 
@@ -174,10 +124,8 @@ struct Installer: Sendable {
             return
         }
 
-        if !force, WineArchitecture.bundled == .arm64 {
-            let other = Paths(root: Paths.defaultInstallRoot(for: .x86_64), profile: paths.profile)
-            if try await copyClient(from: other) { return }
-        }
+        if !force, try await copyClient(
+            from: Paths(root: Paths.x86InstallRoot, profile: paths.profile)) { return }
 
         await reporter.step(Strings.stepCheckingDownload)
         await reporter.log(Strings.logQuerying(url.absoluteString))
@@ -258,8 +206,8 @@ struct Installer: Sendable {
     // MARK: - Extras
 
     /// Moves the whole install folder to the Trash: every profile's prefix and
-    /// game, the downloads. Not Wine, DXVK or the stubs, which are part of the
-    /// app. The Trash rather than an outright delete, so a mis-click is
+    /// game, the downloads. Not Wine, ROMetal or the stub, which are part of
+    /// the app. The Trash rather than an outright delete, so a mis-click is
     /// recoverable until it is emptied.
     ///
     /// Returns where it landed, or nil when there was nothing to remove.

@@ -1,6 +1,6 @@
 import Foundation
 
-/// Sprite upscaling in ROMetal, chosen behind ⌥ once ROMetal is the backend.
+/// Sprite upscaling in ROMetal, chosen in the ROMetal settings.
 ///
 /// The game draws each character's sprites into a render target of its own,
 /// and that onto the picture, scaled with the camera's zoom and smoothed — so

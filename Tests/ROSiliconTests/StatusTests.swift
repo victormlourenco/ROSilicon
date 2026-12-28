@@ -10,7 +10,6 @@ struct StatusTests {
     private func name(_ state: Status.State) -> String {
         switch state {
         case .ok: "ok"
-        case .warning: "warning"
         case .missing: "missing"
         }
     }
@@ -21,10 +20,10 @@ struct StatusTests {
 
     // MARK: - The checklist
 
-    @Test func showsTheFourThingsInTheOrderTheyAreNeeded() throws {
+    @Test func showsTheThreeThingsInTheOrderTheyAreNeeded() throws {
         let temp = try TemporaryDirectory()
         let status = Status.inspect(Paths(root: temp.url))
-        #expect(status.items.map(\.id) == ["rosetta", "wine", "prefix", "client"])
+        #expect(status.items.map(\.id) == ["wine", "prefix", "client"])
         #expect(status.items.allSatisfy { !$0.title.isEmpty })
         #expect(status.items.allSatisfy { !$0.detail.isEmpty })
     }
@@ -154,44 +153,6 @@ struct StatusTests {
         #expect(size >= 100_000 && size < 200_000)
         #expect(try #require(status.installedSize) >= 300_000)
     }
-
-    // MARK: - Rosetta
-
-    /// The Rosetta line gates installing, never playing: a wrong answer about
-    /// a path Apple owns must not lock anyone out of a working game.
-    @Test func rosettaIsReportedButNeverBlocksPlaying() throws {
-        let temp = try TemporaryDirectory()
-        try temp.makeBootedPrefix()
-        try temp.write(Data("MZ".utf8), to: "wine/drive_c/Gravity/Ragnarok/Ragexe.exe")
-
-        var status = Status.inspect(Paths(root: temp.url))
-        status.wineReady = true
-        #expect(status.canPlay)
-        #expect(["ok", "warning", "missing"].contains(name(try item("rosetta", in: status).state)))
-    }
-
-    @Test func rosettaStateMatchesTheHardwareThisIsRunningOn() {
-        if Rosetta.isAppleSilicon {
-            #expect(Rosetta.state != .notAppleSilicon)
-        } else {
-            #expect(Rosetta.state == .notAppleSilicon)
-        }
-    }
-
-    @Test func theRosettaInstallCommandIsTheOneApplePublishes() {
-        #expect(Rosetta.installCommand == "softwareupdate --install-rosetta --agree-to-license")
-    }
-
-    /// The expensive check only disagrees with the cheap one by finding Rosetta
-    /// where the known paths did not; it never takes it away.
-    @Test func verifyOnlyEverUpgradesTheCheapAnswer() async {
-        let cheap = Rosetta.state
-        let verified = await Rosetta.verify()
-        switch cheap {
-        case .ready, .notAppleSilicon: #expect(verified == cheap)
-        case .missing: #expect(verified == .ready || verified == .missing)
-        }
-    }
 }
 
 @Suite(.timeLimit(.minutes(1)))
@@ -253,9 +214,6 @@ struct GameRunnerTests {
             .rootNotWritable(URL(filePath: "/test/root")),
             .wineRunning,
             .wineRuntimeMissing(URL(filePath: "/test/Wine")),
-            .sidecarMissing(URL(filePath: "/test/Resources")),
-            .rosettaMissing,
-            .notAppleSilicon,
         ]
         for failure in failures {
             #expect(!(try #require(failure.errorDescription)).isEmpty)

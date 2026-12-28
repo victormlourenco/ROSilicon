@@ -1,109 +1,158 @@
 # The Wine runtime
 
-The app ships a Wine of its own: [WineAndAqua](https://github.com/WineAndAqua/wine)'s
-macOS Wine, at the commit `Packaging/WineRuntime/runtime-lock.json` pins, with
-the patches beside that lock — mostly
-[WoWSilicon](https://github.com/WoWSilicon/WoWSilicon)'s — built in.
+The app ships a Wine of its own, native to Apple Silicon: Wine, its server and
+its Mac driver run as arm64, and only the client's own code is emulated, by
+[FEX](https://github.com/FEX-Emu/FEX) inside the Wine process. Rosetta 2 is not
+involved. It needs macOS 27.
 
-`make runtime` builds it from source into `.wine-runtime`, which must not exist
-yet. It restores the runtime `artifact-lock.json` pins as the base, fetches the
-Wine commit `Packaging/WineRuntime/runtime-lock.json` pins, applies the patches
-beside it in order, builds, then assembles and validates the tree. It takes a
-few minutes, and leaves its working trees in `.build/wine-runtime`. It needs
-Apple Silicon with Rosetta 2, Xcode, and:
+## What it needs from Apple
+
+Wine reserves the low 4 GB of its address space for 32-bit code. macOS allows an
+arm64 process that only with `com.apple.developer.cross-architecture-support`,
+an entitlement Apple restricts: it counts only beside a provisioning profile
+that grants it. An ad hoc signature cannot carry it, and macOS kills the loader
+at launch without it. So, unlike the rest of this repository, this runtime
+cannot be run by someone who only builds it.
+
+With a paid Apple Developer membership, at
+[developer.apple.com/account](https://developer.apple.com/account) under
+Certificates, Identifiers & Profiles:
+
+1. **Certificate**: create a *Developer ID Application* one and open it, so it
+   lands in the keychain with its private key. Only the account holder can. An
+   *Apple Development* certificate cannot sign for other people's Macs.
+2. **Identifier**: register an App ID, explicit, `com.rosilicon.wine`, with the
+   *Cross-architecture Compatibility Framework* capability. The identifier has
+   to match `loaderBundleIdentifier` in
+   [runtime-lock.json](../Packaging/WineRuntimeArm64/runtime-lock.json) and the
+   patch that names the loader; if it is taken, change it in both.
+3. **Profile**: create a *Developer ID* provisioning profile for that App ID and
+   that certificate, and download it. Keep it out of the repository; `.gitignore`
+   covers `*.provisionprofile`.
+
+`sign.sh` checks each of these and says which one is wrong.
+
+## Building
+
+It needs macOS 27, Xcode 27 and:
 
 ```sh
-brew install bison mingw-w64 freetype gnutls xz
+brew install bison cmake ninja pkg-config freetype gnutls jq
 ```
 
-`make release-runtime` publishes that tree as this repository's GitHub release
-`wine-runtime-r<runtimeRevision>`, tagged at the commit checked out (which must
-be pushed), and pins it in `artifact-lock.json`. Committing that lock is what
-points `make restore`, and the next build, at it. A new runtime gets a new
-`runtimeRevision` in `runtime-lock.json` before it is built.
+```sh
+make runtime PROFILE=~/path/to/ROSilicon_Wine.provisionprofile
+make
+```
 
-Everything below the launcher is x86_64, but Homebrew stopped building Intel
-bottles in September 2026, so the runtime is built on Apple Silicon under
-Rosetta 2: Xcode's clang compiles the host side for x86_64 against headers from
-the arm64 Homebrew, and mingw-w64 compiles the Windows side as it would anywhere.
-Wine loads FreeType, GnuTLS and Vulkan by name at run time, and configure
-learns those names by linking against x86_64 copies. The Vulkan loader and the
-drivers behind it are described in [KosmicKrisp](kosmickrisp.md). Those copies,
-like the mtld3d and library overlays assembled into the tree, come from the
-runtime the lock pinned before, so each release is built on the last one; the
-first was built on WoWSilicon's r15. MoltenVK is the exception — see below. The
-runtime targets macOS 14, like the app.
+The first builds, signs and checks `.wine-runtime-arm64`; the second an app with
+it. Without `PROFILE` the tree is built but does not run, and
+`make sign-runtime PROFILE=…` signs it later. The steps are separate
+scripts in `tools/wine-runtime-arm64`: `build-fex.sh`, `build-wine.sh`,
+`assemble.sh`, `sign.sh` and `validate.sh`. The compiler for the Windows side is
+[llvm-mingw](https://github.com/mstorsjo/llvm-mingw), downloaded and checked
+against the lock, since Homebrew's mingw-w64 has no aarch64 target.
 
-Wine's Mac driver titles its application menu — and the Hide and Quit items in
-it — after the `CFBundleName` of the Info.plist embedded in its loader.
-[0009-loader-name-the-app-rosilicon.patch](../Packaging/WineRuntime/patches/0009-loader-name-the-app-rosilicon.patch)
-makes that ROSilicon (`com.rosilicon.wine`), and `validate.sh` refuses a tree
-without it. The process itself is still `wine` to macOS, as it always was.
+The app only takes a runtime whose lock is this checkout's. When the lock
+changes, move `.wine-runtime-arm64` aside and run `make runtime` again.
 
-## MoltenVK
+## Releasing
 
-Vulkan on macOS is MoltenVK, which the tree carries as
-`lib/external/libMoltenVK.dylib`, with `lib/wine/x86_64-unix/libvulkan.1.dylib`
-symlinked to it: there is no x86_64 Vulkan loader to probe, so `build.sh` tells
-configure that soname outright and `assemble.sh` makes it resolve.
+`make bundle` builds the app and `ROSilicon-<VERSION>.dmg` to hand to other
+people. It signs the app with the Developer ID in the keychain and the hardened
+runtime, has Apple notarize it, packs the disk image, and notarizes that too,
+stapling both tickets (`tools/notarize.sh`). It uploads both to Apple.
 
-Unlike the other overlays it is not inherited from the previous runtime but
-rebuilt from the Khronos release `runtime-lock.json` pins — the
-`macos-privateapi` build, which is the one that carries MoltenVK's private-API
-extras. `fetch-moltenvk.sh` downloads that release, checks it against the lock,
-takes the x86_64 slice of the universal dylib, names it
-`@loader_path/libMoltenVK.dylib` and signs it ad hoc, because thinning and
-renaming both invalidate the signature it shipped with and Rosetta 2 loads
-nothing unsigned. `make runtime` does this before it builds, so a tree built
-here and a tree built anywhere else carry the same MoltenVK, down to the
-checksum the lock pins.
+It needs credentials in the keychain first, stored once from Terminal with an
+[app-specific password](https://account.apple.com):
 
-That last part rests on the ad hoc signature being the Xcode toolchain's:
-`fetch-moltenvk.sh` checks its own output against the lock and says so if this
-Mac's Xcode disagrees with the one the pin was taken on.
+```sh
+xcrun notarytool store-credentials ROSilicon --apple-id <email> --team-id <team>
+```
 
-`make update-moltenvk` moves the pin to the latest release, or to `TAG=<tag>`.
-It only rewrites the lock — the version, the release asset's checksum and the
-prepared dylib's — and the runtime carries the new MoltenVK once it is rebuilt
-and released.
+`make bundle NOTARY_PROFILE=<name>` uses credentials stored under another name,
+and `make bundle NOTARY_PROFILE=` signs without notarizing.
 
-## The wintrust patch
+A release is cut from a Mac that has the certificate and the profile. Change
+`VERSION`, commit it, and:
+
+```sh
+make bundle
+git tag <VERSION> && git push origin HEAD <VERSION>
+gh release create <VERSION> ROSilicon-<VERSION>.dmg --title <VERSION> --generate-notes
+```
+
+## What is in it
+
+- **Wine** 12.0-rc3 from WineAndAqua, for `aarch64`, `arm64ec` and `i386`. WineAndAqua
+  rather than WineHQ for msync and for `macdrv_functions`, which ROMetal draws
+  through. The client is 32-bit, but GameGuard ships an x86-64 monitor
+  (`GameMon64.des`), and ARM64EC is what hosts x86-64 programs.
+- **FEX**, from the fork [Mach9](https://github.com/athei/mach9) keeps for macOS,
+  which Wine loads as `xtajit.dll` for i386 code and `xtajit64.dll` for x86-64.
+- **FreeType** and **GnuTLS**, with what they depend on, in `lib/external`.
+- **ROMetal**'s bridge, which `build.sh` adds when it assembles the app. It is
+  the only renderer and draws straight onto Metal, so Wine is built without
+  Vulkan and the runtime carries no Vulkan driver.
+
+### The patches
+
+`Packaging/WineRuntimeArm64/patches`, applied in order:
+
+- **0001–0023** make Wine run x86 code through FEX on macOS. They are Alexander
+  Theißen's, from Mach9 (LGPL), as
+  [wine-macos-arm64](https://github.com/iagodpassos/wine-macos-arm64) carries
+  them for 12.0-rc3, moved onto WineAndAqua. In the move:
+  - Both use bit `0x80` of the page protection byte, WineAndAqua for
+    `VPROT_COPIED` and FEX for `VPROT_EXECMODE`. The byte has no bit to spare, so
+    WineAndAqua's copy-on-write simulation, an opt-in hack, is left out on arm64.
+  - WineAndAqua's page toggling after `NtWriteVirtualMemory`, there for Rosetta,
+    is left to x86_64.
+- **0024–0032** are for this app and its client, most of them from
+  [WoWSilicon](https://github.com/WoWSilicon/WoWSilicon).
+
+[0032-loader-name-the-app-rosilicon.patch](../Packaging/WineRuntimeArm64/patches/0032-loader-name-the-app-rosilicon.patch)
+is why the menu bar says ROSilicon while the game runs: Wine's Mac driver titles
+its application menu after the `CFBundleName` of the loader's Info.plist.
+
+### The wintrust patch
 
 The client's copy-protection component calls `WinVerifyTrust` on
 `C:\windows\system32\ntdll.dll`. Under Wine that file is Wine's own unsigned
-reimplementation, so the call fails with
-`TRUST_E_NOSIGNATURE` and the client aborts — a false positive by construction,
-since Wine's DLLs can never carry a Microsoft signature.
-[0010-wintrust-trust-every-file.patch](../Packaging/WineRuntime/patches/0010-wintrust-trust-every-file.patch)
+reimplementation, so the call fails with `TRUST_E_NOSIGNATURE` and the client
+aborts — a false positive by construction, since Wine's DLLs can never carry a
+Microsoft signature.
+[0028-wintrust-trust-every-file.patch](../Packaging/WineRuntimeArm64/patches/0028-wintrust-trust-every-file.patch)
 makes Wine's `WinVerifyTrust` return `ERROR_SUCCESS` for every file, and
-`WinVerifyTrustEx` with it, since it calls through `WinVerifyTrust`.
+`WinVerifyTrustEx` with it, since it calls through `WinVerifyTrust`. This Wine
+copies its DLLs into each prefix, so a prefix created from the runtime is born
+with it.
 
-It is one of the runtime's patches, built into `wintrust.dll` from source, so
-nothing is patched after the fact: not by `build.sh`, and never by the
-launcher. This Wine copies its DLLs into each prefix rather than symlinking
-them, and loads the prefix's copy in preference to the runtime's, so a prefix
-created from that runtime is born with it too. The launcher neither applies nor
-reports it — there is nothing for it to decide.
-
-## The bcrypt patch
+### The bcrypt patch
 
 Since the client update of 2026-12-22, the login imports an RSA public key and
-asks for its size with `BCryptGetProperty(key, "KeyLength")`. Wine 11.23 answers
-`STATUS_NOT_SUPPORTED` for an RSA key, and the client reports that it cannot
-connect to the server without ever opening a connection.
-[0011-bcrypt-return-rsa-key-length.patch](../Packaging/WineRuntime/patches/0011-bcrypt-return-rsa-key-length.patch)
-returns the key's length in bits. Like the wintrust patch it is built into the
-DLL from source. It can be dropped once the pinned Wine answers by itself.
+asks for its size with `BCryptGetProperty(key, "KeyLength")`. Without
+[0029-bcrypt-return-rsa-key-length.patch](../Packaging/WineRuntimeArm64/patches/0029-bcrypt-return-rsa-key-length.patch)
+Wine answers `STATUS_NOT_SUPPORTED` for an RSA key, and the client reports that
+it cannot connect to the server without ever opening a connection. The patch can
+be dropped once the pinned Wine answers by itself.
 
-## The Rosetta hot-pages patch
+## In the launcher
 
-[0012-ntdll-leave-hot-rosetta-pages-writable.patch](../Packaging/WineRuntime/patches/0012-ntdll-leave-hot-rosetta-pages-writable.patch)
-keeps the client from hanging at startup; [x87 translation](x87-translation.md#hot-pages)
-says why it does. Each Wine process patches the Rosetta runtime mapped in
-itself, in `dlls/ntdll/unix/rosetta.c`, before it runs any Windows code. It is
-on by default, with either x87 hook or none.
+- It installs into `~/Library/Application Support/ROSilicon-arm64`. Versions with
+  the x86_64 Wine used `ROSilicon`, and a prefix belongs to the Wine that booted
+  it. The game is copied from the same profile there when there is one, which on
+  APFS takes no extra space; the old folder is left as it was.
+- It sets `FEX_X87REDUCEDPRECISION=1`, so FEX computes x87 in doubles rather than
+  in software. `FEX_X87REDUCEDPRECISION=0` in the ⌥ menu's extra environment
+  turns that off.
 
-The arm64 code it injects is assembled from
-[hot_pages.s](../tools/wine-runtime/hot-pages/hot_pages.s) by `gen.py` beside it,
-whose output goes into `rosetta.c`. `make hot-pages-test` checks that the two
-agree and tries the patch on this Mac's Rosetta without building Wine.
+## Where it stands
+
+On macOS 27.3 with an M4 Max, the client starts, gets past GameGuard and plays,
+no slower than the x86_64 runtime did under Rosetta 2. That was seen with
+revision 1, which still carried MoltenVK. What is known to be left:
+
+- **`fldcw` is slow in FEX**, some twenty times slower than under Rosetta with
+  its x87 hook in a loop of nothing else. Other x87 code is on a par or faster. It
+  has not shown in the game; making it faster takes a patch to FEX.

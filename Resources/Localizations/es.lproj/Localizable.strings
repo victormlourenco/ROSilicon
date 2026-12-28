@@ -17,9 +17,6 @@
 "menu.reinstall_client" = "Reinstalar el cliente del juego…";
 "menu.client_url" = "URL del cliente…";
 "menu.metal_hud" = "Mostrar el medidor de FPS de Metal";
-"menu.d3d9_backend" = "Motor de Direct3D 9";
-"menu.d3d9_backend.dxvk" = "DXVK";
-"menu.d3d9_backend.rometal" = "ROMetal (predeterminado)";
 "menu.rometal_settings" = "Ajustes de ROMetal…";
 "rometal_settings.title" = "Ajustes de ROMetal";
 "rometal_settings.explanation" = "Opciones de calidad de imagen del motor ROMetal. Se aplican la próxima vez que pulses Jugar.";
@@ -43,15 +40,6 @@
 "menu.frame_cap.off" = "Desactivado (según la pantalla)";
 "menu.frame_cap.fps" = "%d fps";
 "help.frame_cap" = "Limita cuántos fotogramas por segundo dibuja el juego. El mundo del juego se mueve unas 60 veces por segundo, así que a 60 fps se ve casi igual y consume menos energía: el Mac se calienta menos y la batería dura más. Sin límite, los giros de cámara son más fluidos.";
-"help.d3d9_backend" = "Lo que convierte el Direct3D 9 del juego en Metal. DXVK pasa por Vulkan; ROMetal, el predeterminado, está hecho para Ragnarok y va directo a Metal. Se aplica la próxima vez que pulses Jugar.";
-"menu.vulkan_driver" = "Controlador de Vulkan";
-"menu.vulkan_driver.kosmickrisp" = "KosmicKrisp";
-"menu.vulkan_driver.moltenvk" = "MoltenVK (por omisión)";
-"help.vulkan_driver" = "El controlador por el que DXVK dibuja; cada uno lleva su propia versión de DXVK. Se aplica la próxima vez que pulses Jugar.";
-"menu.x87_backend" = "Traducción x87";
-"menu.x87_backend.sidecar" = "x87sidecar (por omisión)";
-"menu.x87_backend.rosettax87_jit" = "rosettax87_jit (pide tu contraseña)";
-"menu.x87_backend.disabled" = "Ninguna (Rosetta estándar)";
 "menu.command_shortcuts" = "Usar ⌘ para los atajos del juego";
 "help.command_shortcuts" = "Envía ⌘A/C/V/X/Z al juego como atajos con Alt en lugar de comandos de edición del Mac. Usa Control para editar texto. Se aplica al volver a iniciar el juego; desactívalo para restaurar los comandos de edición del Mac.";
 "menu.function_keys" = "Usar F1–F12 como teclas de función en el juego";
@@ -86,7 +74,7 @@
 "sheet.wine_debug.explanation" = "El valor de WINEDEBUG al iniciar el juego. El valor por omisión, -all, mantiene a Wine en silencio; prueba +seh,+tid o warn+all para investigar un fallo. Se aplica en el próximo inicio.";
 "sheet.wine_debug.field" = "WINEDEBUG";
 "sheet.environment.title" = "Variables de entorno adicionales";
-"sheet.environment.explanation" = "Pares NOMBRE=valor separados por ; — por ejemplo DXVK_HUD=fps;WINEESYNC=1. Se aplican al final, así que tienen prioridad sobre las del lanzador. Se aplican en el próximo inicio.";
+"sheet.environment.explanation" = "Pares NOMBRE=valor separados por ; — por ejemplo ROMETAL_STATS=1;ROMETAL_LOG=2. Se aplican al final, así que tienen prioridad sobre las del lanzador. Se aplican en el próximo inicio.";
 "sheet.environment.field" = "Variables";
 "sheet.reset" = "Restablecer";
 "sheet.done" = "Listo";
@@ -113,15 +101,11 @@
 "error.default_profile_not_deletable" = "El perfil predeterminado no se puede eliminar";
 
 /* Lista de comprobación */
-"item.rosetta" = "Rosetta 2";
 "item.wine" = "Entorno de Wine";
 "item.prefix" = "Prefijo de Wine";
 "item.client" = "Cliente del juego";
 "detail.wine_version" = "Wine %@";
 "detail.not_installed" = "sin instalar";
-"detail.rosetta_installed" = "instalado";
-"detail.rosetta_needs_apple_silicon" = "requiere un Mac con Apple Silicon";
-"detail.incomplete_install_again" = "incompleto — instala de nuevo";
 "detail.not_created" = "sin crear";
 "detail.incomplete" = "incompleto";
 "detail.client_dated" = "Ragexe.exe — %@";
@@ -135,8 +119,6 @@
 
 /* Etapas */
 "step.checking_wine" = "Comprobando Wine %@";
-"step.checking_rosetta" = "Comprobando Rosetta 2";
-"step.checking_sidecar" = "Comprobando x87sidecar";
 "step.creating_prefix" = "Creando el prefijo de Wine";
 "step.checking_download" = "Comprobando la descarga del cliente";
 "step.downloading_client" = "Descargando el cliente del juego";
@@ -152,12 +134,8 @@
 /* Registro */
 "log.installing_into" = "Instalando en %@";
 "log.ready" = "Todo listo. Pulsa Jugar.";
-"log.removing_old" = "Eliminando %@, que dejó una instalación anterior — ahora lo lleva la app";
 "log.using_wine" = "Usando %@";
 "log.unknown_wine_version" = "una versión desconocida de Wine";
-"log.rosetta_ok" = "Rosetta 2 está instalado";
-"log.sidecar_ok" = "x87sidecar es compatible con el Rosetta instalado";
-"log.sidecar_unsupported" = "Aviso: x87sidecar indica que esta versión de Rosetta no es compatible; el juego puede ir lento";
 "log.prefix_exists" = "El prefijo de Wine ya está en %@";
 "log.creating_prefix" = "Creando el prefijo de Wine en %@";
 "log.prefix_ready" = "Prefijo de Wine listo";
@@ -177,16 +155,10 @@
 "log.removed" = "(eliminado)";
 "log.launching" = "Iniciando el cliente…";
 "log.metal_hud" = "Medidor de FPS de Metal activado.";
-"log.d3d9_backend" = "Motor de Direct3D 9: %@.";
 "log.render_scale" = "Escala de renderizado de ROMetal: %d×.";
 "log.aa_fxaa" = "Antialiasing de ROMetal: FXAA.";
 "log.sprites" = "Ampliación de sprites de ROMetal: %@.";
 "log.frame_cap" = "Límite de fotogramas de ROMetal: %d fps.";
-"log.vulkan_driver" = "Controlador de Vulkan: %@.";
-"log.rosettax87_jit" = "El código x87 corre con rosettax87_jit — macOS pide tu contraseña para dejar que se conecte al juego.";
-"log.x87_disabled" = "Sin traducción x87 acelerada: el código x87 del cliente corre con el Rosetta estándar, más lento.";
-"log.native_wine" = "Wine arm64 nativo: el código x86 del cliente corre con FEX, sin Rosetta 2.";
-"log.x87_needs_macos" = "La traducción x87 acelerada necesita macOS %d o posterior: el código x87 del cliente se ejecuta con Rosetta estándar, más lentamente.";
 "log.command_shortcuts_on" = "Atajos del juego con Command activados: menú Edición del Mac desactivado para Ragexe.exe.";
 "log.command_shortcuts_off" = "Atajos del juego con Command desactivados: comandos de edición del Mac restaurados para Ragexe.exe.";
 "log.function_keys_standard" = "Teclas de función: F1–F12 para el juego, se restaurarán al cerrarlo";
@@ -207,9 +179,6 @@
 "error.root_not_writable" = "No se puede escribir en %@ — revisa los permisos de la carpeta";
 "error.wine_running" = "Wine sigue en ejecución — cierra el juego y vuelve a intentarlo";
 "error.wine_runtime_missing" = "No hay entorno de Wine en %@ — esta versión de la app se compiló sin él (make bundle)";
-"error.sidecar_missing" = "No se encontró x87sidecar en %@ — instala de nuevo";
-"error.rosetta_missing" = "Rosetta 2 no está instalado — el cliente del juego es código x86 y no funciona sin él. Instálalo en el Terminal con: %@";
-"error.not_apple_silicon" = "Este Mac no es de Apple Silicon — el launcher necesita Apple Silicon y Rosetta 2";
 "error.bundled_tool_missing" = "%1$@ no está en %2$@ — vuelve a compilar la app con build.sh";
 "error.missing_wine" = "No se encontró Wine en %@ — instala primero";
 "error.missing_file" = "No se encontró %1$@ en %2$@";

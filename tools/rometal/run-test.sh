@@ -10,13 +10,13 @@
 # The test is a 32-bit D3D9 client of its own — never the game, which is not
 # to be started from scripts — drawing what Ragnarok draws and checking the
 # pixels it reads back. It runs in a throwaway prefix, against the staged
-# .rometal and the .wine-runtime tree, the same way the launcher would run
+# .rometal and the .wine-runtime-arm64 tree, the same way the launcher would run
 # the client: d3d9.dll native, rometal.dll found through WINEDLLPATH.
 set -euo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ROOT="$(cd "$HERE/../.." && pwd)"
-RUNTIME="${WINE_RUNTIME:-$ROOT/.wine-runtime}"
+RUNTIME="${WINE_RUNTIME:-$ROOT/.wine-runtime-arm64}"
 ROMETAL="${ROMETAL:-$ROOT/.rometal}"
 PREFIX=""
 TEST_ARGS=()
@@ -50,13 +50,14 @@ fi
 cp "$ROMETAL/d3d9.dll" "$WORK/d3d9.dll"
 
 if [[ -z "$PREFIX" ]]; then
-    PREFIX="$WORK/prefix"
+    # Not "prefix", which the x86_64 Wine of earlier versions booted: a prefix
+    # belongs to the Wine that made it.
+    PREFIX="$WORK/prefix-arm64"
 fi
 export WINEPREFIX="$PREFIX"
 export WINEDEBUG="${WINEDEBUG:--all}"
 export WINEDLLOVERRIDES="d3d9=n,b;ddraw=n,b"
 export WINEDLLPATH="$ROMETAL/wine"
-export DYLD_LIBRARY_PATH="$RUNTIME/lib/external${DYLD_LIBRARY_PATH:+:$DYLD_LIBRARY_PATH}"
 export PATH="$RUNTIME/bin:$PATH"
 export ROMETAL_LOG="${ROMETAL_LOG:-2}"
 

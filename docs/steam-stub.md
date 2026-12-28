@@ -9,7 +9,7 @@ is no `.exe` checked into this repository.
 
 `make steam-stub` cross-compiles it into `.steam-stub`, and `build.sh` copies it
 from there into the bundle, the same arrangement as the Wine runtime and
-`.wine-runtime`. Both folders are gitignored build products the build consumes
+`.wine-runtime-arm64`. Both folders are gitignored build products the build consumes
 rather than makes: `build.sh` says what to run if either is missing instead of
 producing it in the middle of an app build.
 
@@ -20,7 +20,7 @@ make steam-stub-toolchain   # brew install mingw-w64
 ```
 
 That compiler only runs when the stub is actually out of date. `.steam-stub/steam_stub.exe`
-is the one real file target in the Makefile — it is rebuilt when `steam_stub.c`
+is a real file target in the Makefile — it is rebuilt when `steam_stub.c`
 or the build script is newer and left alone otherwise, so an ordinary
 `make` never invokes it. `make bundle` checks the result over the way it checks
 the Wine runtime, `make clean` removes `.steam-stub`, and nothing installs a

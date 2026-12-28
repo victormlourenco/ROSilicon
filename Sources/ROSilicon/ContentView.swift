@@ -81,7 +81,7 @@ struct ContentView: View {
         } action: { size in
             contentSize = size
         }
-        .logWindowResizeAnchor()
+        .windowResizeAnchor(.topLeading)
         // Last, so it paints the whole window and not just the panes: a
         // background takes no part in sizing, so it cannot disturb the minimum
         // just set.
@@ -140,7 +140,7 @@ struct ContentView: View {
     private var header: some View {
         HStack(alignment: .center, spacing: 12) {
             Spacer()
-            GlassGroup(spacing: 10) {
+            GlassEffectContainer(spacing: 10) {
                 HStack(spacing: 10) {
                     profileMenu
                     actionsMenu
@@ -209,47 +209,9 @@ struct ContentView: View {
                 Button(Strings.menuClientURL) { editor = .clientURL }
                 Divider()
                 Toggle(Strings.menuMetalHUD, isOn: $model.metalHUD)
-                // Shown only in an app that was actually built with ROMetal,
-                // and never over RO_D3D9_BACKEND: an empty choice is worse
-                // than no choice. The arm64 app has no DXVK to choose.
-                if D3D9Backend.isROMetalBundled, D3D9Backend.override == nil,
-                   WineArchitecture.bundled.backends.count > 1 {
-                    Picker(Strings.menuD3D9Backend, selection: $model.d3d9Backend) {
-                        ForEach(D3D9Backend.allCases) { Text($0.menuLabel).tag($0) }
-                    }
-                    .pickerStyle(.menu)
-                    .help(Strings.d3d9BackendHelp)
-                }
                 // ROMetal's settings are a sheet of their own rather than more
-                // pickers in this menu. Shown in any app built with ROMetal, so
-                // it stays where it is found, but only usable while ROMetal is
-                // what will run: DXVK has no such choices.
-                if D3D9Backend.isROMetalBundled {
-                    Button(Strings.menuROMetalSettings) { editor = .rometal }
-                        .disabled(model.d3d9Backend.asShipped != .rometal)
-                }
-                // Hidden where it cannot decide anything, for the same reason
-                // the hook's picker is: before macOS 26 only MoltenVK runs,
-                // and RO_VULKAN_DRIVER, when it names one, is ahead of the
-                // menu. ROMetal rules it out too — it loads no Vulkan driver
-                // at all, so the choice would sit there deciding nothing.
-                if VulkanDriver.isKosmicKrispSupportedHere, VulkanDriver.override == nil,
-                   model.d3d9Backend.asShipped.usesVulkan {
-                    Picker(Strings.menuVulkanDriver, selection: $model.vulkanDriver) {
-                        ForEach(VulkanDriver.allCases) { Text($0.menuLabel).tag($0) }
-                    }
-                    .pickerStyle(.menu)
-                    .help(Strings.vulkanDriverHelp)
-                }
-                // Hidden rather than disabled before macOS 26: there is one
-                // outcome there, and offering three would only suggest the
-                // choice still does something.
-                if X87Backend.isSupportedHere {
-                    Picker(Strings.menuX87Backend, selection: $model.x87Backend) {
-                        ForEach(X87Backend.allCases) { Text($0.menuLabel).tag($0) }
-                    }
-                    .pickerStyle(.menu)
-                }
+                // pickers in this menu.
+                Button(Strings.menuROMetalSettings) { editor = .rometal }
                 Button(Strings.menuWineDebug) { editor = .wineDebug }
                 Button(Strings.menuEnvironment) { editor = .environment }
                 Divider()
@@ -305,7 +267,6 @@ struct ContentView: View {
     private func symbol(_ state: Status.State) -> String {
         switch state {
         case .ok: "checkmark.circle.fill"
-        case .warning: "exclamationmark.triangle.fill"
         case .missing: "circle.dashed"
         }
     }
@@ -313,7 +274,6 @@ struct ContentView: View {
     private func color(_ state: Status.State) -> Color {
         switch state {
         case .ok: .green
-        case .warning: .orange
         case .missing: .secondary
         }
     }
@@ -682,17 +642,6 @@ struct ContentView: View {
             editor = nil
         } catch {
             newProfileError = error.localizedDescription
-        }
-    }
-}
-
-private extension View {
-    @ViewBuilder
-    func logWindowResizeAnchor() -> some View {
-        if #available(macOS 26.0, *) {
-            windowResizeAnchor(.topLeading)
-        } else {
-            self
         }
     }
 }

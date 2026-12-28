@@ -16,16 +16,24 @@ struct PathsTests {
         #expect(paths.downloads.path == "/test/root/downloads")
     }
 
-    /// DXVK belongs in the prefix's system folder, not beside Ragexe.exe: a
+    /// ROMetal belongs in the prefix's system folder, not beside Ragexe.exe: a
     /// reinstall of the client rewrites the game folder, and Windows searches
     /// it first, so the old location would outrank the new one.
-    @Test func dxvkIsLinkedIntoTheSystemFolderNotTheGameFolder() {
+    @Test func rometalIsLinkedIntoTheSystemFolderNotTheGameFolder() {
         let paths = Paths(root: URL(filePath: "/test/root"))
         #expect(paths.syswow64.path == "/test/root/wine/drive_c/windows/syswow64")
-        #expect(paths.dxvkLink.path == "/test/root/wine/drive_c/windows/syswow64/d3d9.dll")
-        #expect(paths.legacyDXVKLink.path
+        #expect(paths.d3d9Link.path == "/test/root/wine/drive_c/windows/syswow64/d3d9.dll")
+        #expect(paths.ddrawLink.path == "/test/root/wine/drive_c/windows/syswow64/ddraw.dll")
+        #expect(paths.legacyD3D9Link.path
             == "/test/root/wine/drive_c/Gravity/Ragnarok/d3d9.dll")
-        #expect(paths.dxvkLink != paths.legacyDXVKLink)
+    }
+
+    /// A prefix belongs to the Wine that booted it, so this one does not
+    /// install over the x86_64 versions' prefixes.
+    @Test(.enabled(if: ProcessInfo.processInfo.environment["RO_ROOT"] == nil))
+    func theInstallFolderIsNotTheX86Versions() {
+        #expect(Paths.installRoot.lastPathComponent == "ROSilicon-arm64")
+        #expect(Paths.x86InstallRoot.lastPathComponent == "ROSilicon")
     }
 
     /// Wine runs from inside the app bundle, so the launcher can live anywhere
@@ -36,7 +44,6 @@ struct PathsTests {
         #expect(paths.wineRoot.path == bundled)
         #expect(paths.wine.path == bundled + "/bin/wine")
         #expect(paths.wineserver.path == bundled + "/bin/wineserver")
-        #expect(paths.wineExternalLibs.path == bundled + "/lib/external")
         #expect(paths.wineTool("winecfg").path == bundled + "/bin/winecfg")
         #expect(paths.wineTool("wineconsole").path == bundled + "/bin/wineconsole")
         #expect(!paths.wine.path.hasPrefix(paths.root.path))
@@ -44,12 +51,11 @@ struct PathsTests {
 
     @Test func bundledWineRootSitsBesideTheOtherBundledTools() {
         #expect(Paths.bundledWineRoot.path == Paths.bundledTools.path + "/Wine")
-        #expect(Paths.dxvkDLL(for: .moltenVK).path == Paths.bundledTools.path + "/d3d9.dll")
-        #expect(Paths.dxvkDLL(for: .kosmicKrisp).path
-            == Paths.bundledTools.path + "/kosmickrisp/d3d9.dll")
+        #expect(Paths.rometalDLL.path == Paths.bundledTools.path + "/rometal/d3d9.dll")
+        #expect(Paths.rometalDDrawDLL.path == Paths.bundledTools.path + "/rometal/ddraw.dll")
+        #expect(Paths.rometalBridgeDLL.path
+            == Paths.bundledWineRoot.path + "/lib/wine/i386-windows/rometal.dll")
         #expect(Paths.steamStub.path == Paths.bundledTools.path + "/steam_stub.exe")
-        #expect(Paths.rosettaX87JITFolder.path == Paths.bundledTools.path + "/rosettax87_jit")
-        #expect(X87Backend.rosettaX87JIT.bundledLocation == Paths.rosettaX87JITFolder)
     }
 
     @Test func theDefaultClientURLIsAnHTTPSTarball() {
@@ -129,15 +135,6 @@ struct PathsTests {
         #expect(environment["WINESERVER"] == paths.wineserver.path)
     }
 
-    /// The bundle's own libraries go first, and anything the process inherited
-    /// is kept behind them rather than thrown away.
-    @Test func wineEnvironmentPrependsTheBundledLibrariesToWhatWasInherited() {
-        let paths = Paths(root: URL(filePath: "/test/root"))
-        let inherited = ProcessInfo.processInfo.environment["DYLD_LIBRARY_PATH"]
-        let expected = paths.wineExternalLibs.path + (inherited.map { ":\($0)" } ?? "")
-        #expect(paths.wineEnvironment()["DYLD_LIBRARY_PATH"] == expected)
-    }
-
     @Test func wineEnvironmentPutsWinesBinFirstOnPath() {
         let paths = Paths(root: URL(filePath: "/test/root"))
         let inherited = ProcessInfo.processInfo.environment["PATH"] ?? "/usr/bin:/bin"
@@ -150,140 +147,16 @@ struct PathsTests {
     @Test func wineEnvironmentInheritsTheRestOfTheProcessEnvironment() {
         let environment = Paths(root: URL(filePath: "/test/root")).wineEnvironment()
         for (name, value) in ProcessInfo.processInfo.environment
-        where !["WINEPREFIX", "WINELOADER", "WINESERVER", "X87_SIDECAR_PATH",
-                "ROSETTA_X87_PATH", "DYLD_LIBRARY_PATH", "PATH", "VK_DRIVER_FILES",
-                "VK_ICD_FILENAMES", "VK_ADD_DRIVER_FILES"].contains(name) {
+        where !["WINEPREFIX", "WINELOADER", "WINESERVER", "PATH"].contains(name) {
             #expect(environment[name] == value)
         }
     }
 
-    // MARK: - The Vulkan driver
-
-    /// The loader is handed exactly one driver, from inside the runtime, for
-    /// every wine the launcher starts.
-    @Test(arguments: VulkanDriver.allCases)
-    func wineEnvironmentNamesTheDriversManifestInTheRuntime(requested: VulkanDriver) {
-        let paths = Paths(root: URL(filePath: "/test/root"))
-        let environment = paths.wineEnvironment(vulkan: requested)
-        // What the menu asks for, once this Mac has had its say: the manifest
-        // named is always the one of the driver that will actually load.
-        let driver = requested.onThisMac
-        #expect(environment["VK_DRIVER_FILES"]
-            == paths.wineRoot.path + "/share/vulkan/icd.d/\(driver.rawValue)_icd.json")
-        for key in VulkanDriver.inheritedKeys {
-            #expect(environment[key] == nil)
-        }
-    }
-
-    /// A preference set on a newer Mac travels with the launcher, the same way
-    /// the hook's does. It must not be able to name KosmicKrisp where no GPU
-    /// can run it.
-    @Test(.disabled(if: VulkanDriver.isKosmicKrispSupportedHere,
-                    "this Mac can run KosmicKrisp"))
-    func onlyMoltenVKIsNamedOnAMacOlderThanMacOS26() {
-        let paths = Paths(root: URL(filePath: "/test/root"))
-        for driver in VulkanDriver.allCases {
-            #expect(driver.onThisMac == .moltenVK)
-            #expect(paths.wineEnvironment(vulkan: driver)["VK_DRIVER_FILES"]
-                == paths.wineRoot.appending(path: VulkanDriver.moltenVK.manifest).path)
-        }
-    }
-
-    // MARK: - The x87 hook
-
-    /// x87sidecar is the default, and it comes alone: Wine's loader would
-    /// otherwise be left to pick between two.
-    @Test(.enabled(if: X87Backend.isSupportedHere, "no hook runs before macOS 26"))
-    func theDefaultX87HookIsTheSidecarAlone() {
+    /// A value set beforehand stands: FEX's precise x87 is one variable away.
+    @Test func fexComputesX87InDoublesUnlessToldOtherwise() {
+        let chosen = ProcessInfo.processInfo.environment["FEX_X87REDUCEDPRECISION"]
         let environment = Paths(root: URL(filePath: "/test/root")).wineEnvironment()
-        #expect(environment["X87_SIDECAR_PATH"] == Paths.x87Sidecar?.path)
-        #expect(environment["ROSETTA_X87_PATH"] == nil)
-    }
-
-    /// The loader tries X87_SIDECAR_PATH first, so choosing rosettax87_jit has
-    /// to clear it or the choice would do nothing.
-    @Test(.enabled(if: X87Backend.isSupportedHere, "no hook runs before macOS 26"))
-    func choosingRosettaX87JITClearsTheSidecar() {
-        let environment = Paths(root: URL(filePath: "/test/root"))
-            .wineEnvironment(x87: .rosettaX87JIT)
-        #expect(environment["X87_SIDECAR_PATH"] == nil)
-        #expect(environment["ROSETTA_X87_PATH"] == Paths.rosettaX87JIT?.path)
-    }
-
-    /// Disabled means neither variable, so Wine's loader execs the client
-    /// under stock Rosetta.
-    @Test func disablingTheX87HookSetsNeither() {
-        let environment = Paths(root: URL(filePath: "/test/root"))
-            .wineEnvironment(x87: .disabled)
-        #expect(environment["X87_SIDECAR_PATH"] == nil)
-        #expect(environment["ROSETTA_X87_PATH"] == nil)
-        #expect(X87Backend.disabled.executable == nil)
-        #expect(X87Backend.disabled.bundledLocation == nil)
-    }
-
-    // MARK: - Macs too old for a hook
-
-    /// Both hooks patch Rosetta's x87 translation from outside the process,
-    /// and they are built against the Rosetta macOS 26 ships. Nothing older
-    /// runs one. Asked as a pure question, so the answer does not depend on
-    /// the Mac the tests happen to be running on.
-    @Test func theHooksNeedMacOS26() {
-        #expect(!X87Backend.isSupported(onMacOS: .init(
-            majorVersion: 14, minorVersion: 7, patchVersion: 1)))
-        #expect(!X87Backend.isSupported(onMacOS: .init(
-            majorVersion: 15, minorVersion: 0, patchVersion: 0)))
-        #expect(!X87Backend.isSupported(onMacOS: .init(
-            majorVersion: 25, minorVersion: 9, patchVersion: 9)))
-        #expect(X87Backend.isSupported(onMacOS: .init(
-            majorVersion: 26, minorVersion: 0, patchVersion: 0)))
-        #expect(X87Backend.isSupported(onMacOS: .init(
-            majorVersion: 27, minorVersion: 1, patchVersion: 0)))
-    }
-
-    /// A preference set on a newer Mac travels with the launcher — in the
-    /// same home folder, restored onto an older machine. It must not be able
-    /// to put a hook back where none can run.
-    @Test(.disabled(if: X87Backend.isSupportedHere, "this Mac can run a hook"))
-    func nothingIsHookedOnAMacOlderThanMacOS26() {
-        let paths = Paths(root: URL(filePath: "/test/root"))
-        for backend in X87Backend.allCases {
-            #expect(backend.onThisMac == .disabled)
-            let environment = paths.wineEnvironment(x87: backend)
-            #expect(environment["X87_SIDECAR_PATH"] == nil)
-            #expect(environment["ROSETTA_X87_PATH"] == nil)
-        }
-    }
-
-    /// The loader reads libRuntimeRosettax87 from its own folder, so on its
-    /// own it is no hook.
-    @Test func rosettaX87JITNeedsItsRuntimeBesideTheLoader() throws {
-        let temp = try TemporaryDirectory()
-        let loader = try temp.write(to: "runtime_loader")
-        try FileManager.default.setAttributes(
-            [.posixPermissions: 0o755], ofItemAtPath: loader.path)
-        #expect(Paths.rosettaX87JIT(in: temp.url) == nil)
-
-        try temp.write(to: "libRuntimeRosettax87")
-        #expect(Paths.rosettaX87JIT(in: temp.url) == loader)
-    }
-
-    @Test func aRosettaX87JITLoaderThatCannotRunIsNoHook() throws {
-        let temp = try TemporaryDirectory()
-        try temp.write(to: "runtime_loader")
-        try temp.write(to: "libRuntimeRosettax87")
-        #expect(Paths.rosettaX87JIT(in: temp.url) == nil)
-    }
-
-    /// The raw values are what the preferences remember, so renaming a case
-    /// would quietly send someone back to the default.
-    @Test func x87HooksKeepTheNamesThePreferencesStore() {
-        #expect(X87Backend.default == .sidecar)
-        #expect(X87Backend.allCases.map(\.rawValue)
-                == ["x87sidecar", "rosettax87_jit", "disabled"])
-        #expect(X87Backend.sidecar.environmentKey == "X87_SIDECAR_PATH")
-        #expect(X87Backend.rosettaX87JIT.environmentKey == "ROSETTA_X87_PATH")
-        #expect(X87Backend.disabled.environmentKey == nil)
-        #expect(X87Backend.environmentKeys == ["X87_SIDECAR_PATH", "ROSETTA_X87_PATH"])
+        #expect(environment["FEX_X87REDUCEDPRECISION"] == chosen ?? "1")
     }
 
     // MARK: - Errors

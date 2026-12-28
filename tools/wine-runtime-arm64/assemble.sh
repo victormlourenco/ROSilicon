@@ -3,9 +3,9 @@
 #
 #     assemble.sh --work PATH --output PATH
 #
-# --output must not exist. On top of the installed Wine it adds FEX, MoltenVK,
-# FreeType and GnuTLS with what they depend on, and the lock. Signs nothing
-# for good: sign.sh does, once everything is in place.
+# --output must not exist. On top of the installed Wine it adds FEX, FreeType
+# and GnuTLS with what they depend on, and the lock. Signs nothing for good:
+# sign.sh does, once everything is in place.
 . "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 
 work="" output=""
@@ -18,7 +18,7 @@ while [[ $# -gt 0 ]]; do
 done
 [[ -n "$work" && -n "$output" ]] || die "--work and --output are required"
 [[ ! -e "$output" ]] || die "output already exists: $output"
-require curl install_name_tool otool codesign lipo
+require install_name_tool otool codesign
 install="$work/install" fex="$work/fex-dist"
 [[ -d "$install/lib/wine/$unix_dir/wine.app" ]] || die "no Wine in $install: run build-wine.sh"
 for name in libwow64fex libarm64ecfex; do
@@ -48,16 +48,6 @@ cp "$fex/libwow64fex.so" "$fex/libarm64ecfex.so" "$output/lib/wine/$unix_dir/"
 
 external="$output/lib/external"
 mkdir -p "$external"
-
-step "adding MoltenVK"
-asset="$(lock .moltenvk.asset)"
-archive="$cache/moltenvk-$(lock .moltenvk.version)-$asset"
-mkdir -p "$cache"
-[[ -f "$archive" ]] || curl -fL --retry 3 --progress-bar -o "$archive" \
-  "https://github.com/$(lock .moltenvk.repository)/releases/download/$(lock .moltenvk.version)/$asset"
-verify_sha256 "$archive" "$(lock .moltenvk.assetSha256)"
-"$repo_root/tools/wine-runtime/prepare-moltenvk.sh" --arch arm64 \
-  --archive "$archive" --work "$work/moltenvk" --output "$external/libMoltenVK.dylib"
 
 step "adding FreeType and GnuTLS"
 # Breadth first from the two Wine names, following every Homebrew dependency.

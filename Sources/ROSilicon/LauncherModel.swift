@@ -34,31 +34,8 @@ final class LauncherModel: ObservableObject {
     @Published var metalHUD = UserDefaults.standard.bool(forKey: LauncherModel.metalHUDKey) {
         didSet { UserDefaults.standard.set(metalHUD, forKey: Self.metalHUDKey) }
     }
-    /// The x87 hook the game runs under, from the ⌥ menu. Remembered like the
-    /// overlay; takes effect on the next launch.
-    @Published var x87Backend = X87Backend(
-        rawValue: UserDefaults.standard.string(forKey: LauncherModel.x87BackendKey) ?? ""
-    ) ?? .default {
-        didSet { UserDefaults.standard.set(x87Backend.rawValue, forKey: Self.x87BackendKey) }
-    }
-    /// The Vulkan driver DXVK renders through, from the ⌥ menu. Remembered
-    /// the same way, and it takes effect on the next launch: a client already
-    /// running keeps the driver it started on.
-    @Published var vulkanDriver = VulkanDriver(
-        rawValue: UserDefaults.standard.string(forKey: LauncherModel.vulkanDriverKey) ?? ""
-    ) ?? .default {
-        didSet { UserDefaults.standard.set(vulkanDriver.rawValue, forKey: Self.vulkanDriverKey) }
-    }
-    /// What turns the client's Direct3D 9 into Metal, from the ⌥ menu —
-    /// DXVK, or ROMetal where the app was built with it. Remembered and
-    /// applied on the next launch, like the driver above it.
-    @Published var d3d9Backend = D3D9Backend(
-        rawValue: UserDefaults.standard.string(forKey: LauncherModel.d3d9BackendKey) ?? ""
-    ) ?? .default {
-        didSet { UserDefaults.standard.set(d3d9Backend.rawValue, forKey: Self.d3d9BackendKey) }
-    }
     /// The resolution ROMetal draws at, from the ⌥ menu. Remembered and
-    /// applied on the next launch; DXVK runs ignore it.
+    /// applied on the next launch.
     @Published var rometalRenderScale = ROMetalRenderScale(
         rawValue: UserDefaults.standard.integer(forKey: LauncherModel.rometalRenderScaleKey)
     ) ?? .default {
@@ -142,9 +119,6 @@ final class LauncherModel: ObservableObject {
     private static let playHoldDuration: Duration = .seconds(5)
     private static let logLimit = 5_000
     private static let metalHUDKey = "metalHUD"
-    private static let x87BackendKey = "x87Backend"
-    private static let vulkanDriverKey = "vulkanDriver"
-    private static let d3d9BackendKey = "d3d9Backend"
     private static let rometalSpritesKey = "rometalSprites"
     private static let rometalAntiAliasingKey = "rometalAntiAliasing"
     private static let rometalRenderScaleKey = "rometalRenderScale"
@@ -268,8 +242,7 @@ final class LauncherModel: ObservableObject {
         guard canPlay else { return }
         let runner = GameRunner(
             paths: paths, reporter: reporter, metalHUD: metalHUD, options: launchOptions,
-            keyboard: GameKeyboardSettings(commandShortcuts: commandShortcuts), x87: x87Backend,
-            vulkan: vulkanDriver, d3d9: d3d9Backend,
+            keyboard: GameKeyboardSettings(commandShortcuts: commandShortcuts),
             renderScale: rometalRenderScale, antiAliasing: rometalAntiAliasing, sprites: rometalSprites,
             frameCap: rometalFrameCap)
         let id = UUID()
@@ -298,12 +271,9 @@ final class LauncherModel: ObservableObject {
         let paths = self.paths
         let reporter = self.reporter
         let options = launchOptions
-        let x87 = x87Backend
-        let vulkan = vulkanDriver
         Task {
             do {
-                try await GameRunner(paths: paths, reporter: reporter, options: options,
-                                     x87: x87, vulkan: vulkan)
+                try await GameRunner(paths: paths, reporter: reporter, options: options)
                     .open(tool)
             } catch {
                 append(Strings.errorPrefix + error.localizedDescription, kind: .failure)

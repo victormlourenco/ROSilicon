@@ -58,39 +58,21 @@ struct GameRunner: Sendable {
     /// Untouched by default, which is the launcher's own quiet environment.
     var options = LaunchOptions()
     var keyboard = GameKeyboardSettings()
-    /// The x87 hook 32-bit programs run under, for the game and Wine's tools
-    /// alike. x87sidecar unless someone chose otherwise in the menu.
-    var x87 = X87Backend.default
-    /// The Vulkan driver DXVK renders through. MoltenVK unless someone chose
-    /// KosmicKrisp in the menu, and MoltenVK anyway before macOS 26.
-    var vulkan = VulkanDriver.default
-    /// What turns the client's Direct3D 9 into Metal. DXVK unless someone
-    /// chose ROMetal in the menu, and DXVK anyway in an app built without it.
-    var d3d9 = D3D9Backend.default
-    /// The resolution ROMetal draws at; meaningless to DXVK.
+    /// The resolution ROMetal draws at.
     var renderScale = ROMetalRenderScale.default
-    /// Whether ROMetal anti-aliases the world; meaningless to DXVK.
+    /// Whether ROMetal anti-aliases the world.
     var antiAliasing = ROMetalAntiAliasing.default
-    /// Whether ROMetal upscales sprites; meaningless to DXVK.
+    /// Whether ROMetal upscales sprites.
     var sprites = ROMetalSpriteUpscaler.default
-    /// The most frames a second ROMetal draws; meaningless to DXVK.
+    /// The most frames a second ROMetal draws.
     var frameCap = ROMetalFrameCap.default
 
-    /// The hook that will actually run, which is none at all before macOS 26.
-    /// What the log says and what `prepare()` insists on both follow from
-    /// this rather than from the preference, so neither talks about a hook
-    /// this Mac is never going to load.
-    private var hook: X87Backend { x87.onThisMac }
-
-    /// The driver that will actually load, for the same reason: the log names
-    /// it and `prepare()` links its DXVK, and neither should follow a
-    /// preference this Mac cannot honour.
-    private var driver: VulkanDriver { vulkan.onThisMac }
-
-    /// The Direct3D 9 backend that will actually load: an app built without
-    /// ROMetal must not have the preference talk about it, log it, or be
-    /// asked to link a DLL it does not carry.
-    private var backend: D3D9Backend { d3d9.asShipped }
+    /// The native-first overrides that get ROMetal's linked DLLs loaded in
+    /// place of Wine's own: Direct3D 9, and DirectDraw for when the client's
+    /// graphics settings pick its DirectX 7 renderer. ROMetal's bridge,
+    /// `rometal.dll`, needs none: no Wine carries one, so the builtin
+    /// `build.sh` put in the bundled tree is the only one there is.
+    static let dllOverrides = "d3d9=n,b;ddraw=n,b"
 
     /// Shuts down everything in the prefix. Wine's own way of doing it, so a
     /// hung client goes down with it rather than being orphaned.
@@ -115,7 +97,7 @@ struct GameRunner: Sendable {
             throw RunError.missingFile(tool.executable, executable)
         }
 
-        var environment = paths.wineEnvironment(x87: x87, vulkan: vulkan)
+        var environment = paths.wineEnvironment()
         await applyOptions(to: &environment)
         await reporter.log(Strings.logOpeningTool(tool.label))
         // Nothing is logged on success: winecfg blocks until its window is
@@ -132,60 +114,29 @@ struct GameRunner: Sendable {
     func play() async throws {
         let steamExe = try prepare()
 
-        var environment = paths.wineEnvironment(x87: x87, vulkan: vulkan)
-        // The chosen d3d9.dll instead of Wine's own D3D9.
-        environment["WINEDLLOVERRIDES"] = backend.dllOverrides
-        await reporter.log(Strings.logD3D9Backend(backend.label))
-        if backend == .rometal, renderScale != .x1 {
+        var environment = paths.wineEnvironment()
+        environment["WINEDLLOVERRIDES"] = Self.dllOverrides
+        if renderScale != .x1 {
             renderScale.apply(to: &environment)
             await reporter.log(Strings.logRenderScale(renderScale.rawValue))
         }
-        if backend == .rometal, antiAliasing != .off {
+        if antiAliasing != .off {
             antiAliasing.apply(to: &environment)
             await reporter.log(Strings.logAntiAliasingFXAA)
         }
-        if backend == .rometal, frameCap != .off {
+        if frameCap != .off {
             frameCap.apply(to: &environment)
             await reporter.log(Strings.logFrameCap(frameCap.rawValue))
         }
         // At 1× there are no pixels to show finer sprites in, so the menu
         // greys the choice out there and it is not applied.
-        if backend == .rometal, sprites != .off, renderScale != .x1 {
+        if sprites != .off, renderScale != .x1 {
             sprites.apply(to: &environment)
             await reporter.log(Strings.logSprites(sprites.label))
         }
-        // No Vulkan driver at all under ROMetal, not even the one Wine would
-        // start for its own GPU enumeration.
-        backend.adjustVulkanEnvironment(&environment)
-        if backend.usesVulkan {
-            // Read by MoltenVK alone, and required there: the client crashes
-            // without it. KosmicKrisp ignores it.
-            environment["MVK_CONFIG_SYNCHRONOUS_QUEUE_SUBMITS"] = "1"
-            environment["DXVK_ASYNC"] = "1"
-            await reporter.log(Strings.logVulkanDriver(driver.label))
-        }
-        // Whichever backend ran, the last hop is Metal — DXVK through a
-        // Vulkan driver, ROMetal straight onto it — so the overlay Metal
-        // itself draws is the one that shows the frame rate of the client.
         if metalHUD {
             environment["MTL_HUD_ENABLED"] = "1"
             await reporter.log(Strings.logMetalHUD)
-        }
-        // Anything but the default is said: rosettax87_jit's before the
-        // password prompt appears, so it does not come out of nowhere, and no
-        // hook at all so a slow game says why.
-        switch hook {
-        case .sidecar: break
-        case .rosettaX87JIT: await reporter.log(Strings.logRosettaX87JIT)
-        case .disabled where !WineArchitecture.bundled.usesRosetta:
-            await reporter.log(Strings.logNativeWine)
-        case .disabled:
-            // Told apart, because one of the two is a choice and the other is
-            // the Mac: someone who picked a hook and got none deserves to be
-            // told why rather than left wondering.
-            await reporter.log(X87Backend.isSupportedHere
-                ? Strings.logX87Disabled
-                : Strings.logX87NeedsMacOS(X87Backend.firstSupportedMacOS))
         }
         await applyOptions(to: &environment)
 
@@ -217,9 +168,9 @@ struct GameRunner: Sendable {
         }
     }
 
-    /// Checks the pieces are in place and links the Direct3D 9 the run asked
-    /// for and the Steam stub, both inside the app, into the prefix: the
-    /// d3d9.dll into the prefix's syswow64, the stub into drive_c. The links are checked every launch, so one left
+    /// Checks the pieces are in place and links ROMetal and the Steam stub,
+    /// both inside the app, into the prefix: ROMetal into its syswow64, the
+    /// stub into drive_c. The links are checked every launch, so one left
     /// pointing at an app that has since moved is replaced rather than
     /// followed. Returns the path of steam.exe inside drive_c.
     @discardableResult
@@ -227,17 +178,12 @@ struct GameRunner: Sendable {
         guard FileManager.default.isExecutableFile(atPath: paths.wine.path) else {
             throw RunError.missingWine(paths.wine)
         }
-        let d3d9DLL = Paths.d3d9DLL(for: backend, vulkan: driver)
-        guard FileManager.default.fileExists(atPath: d3d9DLL.path) else {
-            throw RunError.missingFile("d3d9.dll", d3d9DLL)
+        for dll in [Paths.rometalDLL, Paths.rometalDDrawDLL]
+        where !FileManager.default.fileExists(atPath: dll.path) {
+            throw RunError.missingFile(dll.lastPathComponent, dll)
         }
         guard FileManager.default.fileExists(atPath: Paths.steamStub.path) else {
             throw RunError.missingFile("steam_stub.exe", Paths.steamStub)
-        }
-        // Without it Wine would quietly run the client under stock Rosetta,
-        // playable but slow — not what someone who chose a hook asked for.
-        if let location = hook.bundledLocation, hook.executable == nil {
-            throw RunError.missingFile(hook.rawValue, location)
         }
         guard FileManager.default.fileExists(atPath: paths.gameDir.path) else {
             throw RunError.gameNotInstalled(paths.gameDir)
@@ -248,32 +194,19 @@ struct GameRunner: Sendable {
         // may not have the folder yet; the link is what has to be there.
         try FileManager.default.createDirectory(
             at: paths.syswow64, withIntermediateDirectories: true)
-        try Self.link(d3d9DLL, at: paths.dxvkLink)
+        try Self.link(Paths.rometalDLL, at: paths.d3d9Link)
         // After the new link, never before: between the two there is always a
         // d3d9.dll for a client that happens to be starting.
-        Self.removeStaleLink(at: paths.legacyDXVKLink)
+        Self.removeStaleLink(at: paths.legacyD3D9Link)
         // ROMetal's d3d9.dll loads its bridge by name, and Wine only finds a
         // builtin by name when the system folder has a file for it — the
         // placeholders wineboot writes for its own, which a prefix made
         // before the bridge existed does not have. The link is that file:
         // Wine sees the builtin marker and loads the real one, unixlib and
-        // all, from the bundled tree. DXVK has no use for it, so it goes.
-        if backend == .rometal {
-            try Self.link(Paths.rometalBridgeDLL, at: paths.rometalBridgeLink)
-        } else {
-            Self.removeStaleLink(at: paths.rometalBridgeLink)
-        }
-        // ROMetal's DirectDraw, for when the client's graphics settings pick
-        // its DirectX 7 renderer, goes over the placeholder wineboot wrote
-        // for Wine's own, with the override that loads it. Any other run puts
-        // Wine's back where it finds ROMetal's: a link to the builtin the
-        // placeholder stood for, which Wine loads the way it loads the
-        // placeholder.
-        if backend == .rometal, D3D9Backend.isROMetalDDrawBundled {
-            try Self.link(Paths.rometalDDrawDLL, at: paths.ddrawLink)
-        } else {
-            try Self.restoreWineDLL(Paths.wineDDrawDLL, replacing: Paths.rometalDDrawDLL, at: paths.ddrawLink)
-        }
+        // all, from the bundled tree.
+        try Self.link(Paths.rometalBridgeDLL, at: paths.rometalBridgeLink)
+        // Over the placeholder wineboot wrote for Wine's own DirectDraw.
+        try Self.link(Paths.rometalDDrawDLL, at: paths.ddrawLink)
         try Self.link(Paths.steamStub, at: steamExe)
         return steamExe
     }
@@ -286,24 +219,6 @@ struct GameRunner: Sendable {
         let fm = FileManager.default
         guard (try? fm.destinationOfSymbolicLink(atPath: location.path)) != nil else { return }
         try? fm.removeItem(at: location)
-    }
-
-    /// Puts Wine's own DLL back where a ROMetal run linked its own: when the
-    /// link at `location` points at `ours` — any app's copy of it, so one
-    /// left by an app that has since moved counts too — it is replaced by
-    /// one to Wine's `builtin`. Anything else there (wineboot's placeholder,
-    /// a link already put back) is left as it is.
-    static func restoreWineDLL(_ builtin: URL, replacing ours: URL, at location: URL) throws {
-        let fm = FileManager.default
-        let suffix = "/" + ours.deletingLastPathComponent().lastPathComponent + "/" + ours.lastPathComponent
-        guard let target = try? fm.destinationOfSymbolicLink(atPath: location.path),
-              target.hasSuffix(suffix)
-        else { return }
-        if fm.fileExists(atPath: builtin.path) {
-            try link(builtin, at: location)
-        } else {
-            try fm.removeItem(at: location)
-        }
     }
 
     /// `ln -sfn`: replace whatever is there with a symlink — unless it already

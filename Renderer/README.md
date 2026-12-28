@@ -5,19 +5,9 @@ client's Direct3D 9, and its Direct3D 7 for the client's other renderer,
 straight into Metal: no Vulkan, no SPIR-V, no shader compiler at run time.
 Each frame is recorded into a command stream and handed to Metal in one call.
 
-It is the launcher's default. [DXVK](../docs/dxvk.md), which goes through
-Vulkan and a Vulkan driver to get to Metal, is the alternative behind ⌥, and
-what an app built without ROMetal runs. `make all` and `make bundle` build and
-validate ROMetal, so a release always carries it. A plain `make` ships it when
-`make rometal` has been run, and the launcher's picker hides itself in an app
-built without it.
-
-A ROMetal run loads no Vulkan driver at all. Wine would otherwise still start
-MoltenVK for its own GPU enumeration behind the client's DirectDraw, which is
-where the `[mvk-info]` lines in a ROMetal log came from. The launcher removes
-every variable that names a driver and sets `VK_LOADER_DRIVERS_DISABLE=*`;
-Wine's adapter queries work the same without one, and the client's DirectDraw
-is ROMetal's own.
+It is the only renderer the launcher has, and `make`, `make dmg` and
+`make bundle` all build it. No Vulkan driver is involved: the bundled Wine is
+built without one.
 
 ## Documentation
 
@@ -46,13 +36,13 @@ test/dx7test.cpp             the DirectX 7 pixel test
 test/upbench.cpp             the Ragnarok-shaped benchmark
 ```
 
-Three machines are involved, which is most of what can go wrong:
+Two machines are involved, which is most of what can go wrong:
 
 - **`d3d9.dll` and `ddraw.dll`**: i686 PE, built with mingw-w64. The client
   loads them.
 - **`rometal.dll`**: i686 PE, stamped as a Wine builtin so Wine gives it a
   unixlib.
-- **`rometal.so`**: x86_64 Mach-O, running under Rosetta on Wine's unix side.
+- **`rometal.so`**: arm64 Mach-O, on Wine's unix side.
 
 The PE side never calls Metal per draw: it records the frame, and one
 `__wine_unix_call` at Present carries it across. Object ids are allocated on
@@ -71,7 +61,7 @@ From this folder:
 make                 # build into .rometal at the repository root
 make test            # the D3D9 test, plain and Ex, then the DirectX 7 test
 make test-dx7        # only the DirectX 7 one (test-d3d9: only the D3D9 one)
-make bench           # ROMetal against DXVK on the benchmark
+make bench           # the benchmark
 make validate        # check what is staged
 make debug           # -O0 -g, unstripped
 make clean           # remove .rometal and .rometal-build
@@ -82,7 +72,7 @@ The Makefile only sequences the scripts in `tools/rometal/`, which do the work.
 
 It needs mingw-w64 (i686), Xcode's clang and its Metal toolchain
 (`xcodebuild -downloadComponent MetalToolchain` from Xcode 26). The tests are
-clients of their own, never the game. They run under `.wine-runtime` in a
+clients of their own, never the game. They run under `.wine-runtime-arm64` in a
 throwaway prefix, read pixels back and exit with the number of failures.
 
 The top-level `make` bundles whatever `.rometal` holds into the app, and
@@ -90,13 +80,6 @@ The top-level `make` bundles whatever `.rometal` holds into the app, and
 exports, and the builtin marker on `rometal.dll`.
 
 ## Running it
-
-ROMetal is picked in the launcher's ⌥ menu (**Direct3D 9 Backend**), or from
-a terminal:
-
-```sh
-RO_D3D9_BACKEND=rometal open ROSilicon.app
-```
 
 Which of the client's renderers runs, DirectX 9 or DirectX 7, is the client's
 own graphics setting. The main switches are environment variables, set in the

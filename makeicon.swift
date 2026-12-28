@@ -1,10 +1,10 @@
 // Draws ROSilicon.icns for the launcher. Run by build.sh.
 //   swift makeicon.swift <output.icns> [ROSilicon.icon]
 //
-// macOS 26 does not use this: it reads ROSilicon.icon, which build.sh compiles
-// to an asset catalogue, and draws the shape, the shadow and the specular
-// itself. This draws the icon macOS 14 through 25 read. Both come from the same
-// artwork — the layer named in ROSilicon.icon/icon.json — so the two never
+// The app's own icon is ROSilicon.icon, which build.sh compiles to an asset
+// catalogue; macOS draws the shape, the shadow and the specular itself. This
+// draws the .icns the disk image wears, and the app's when there is no actool
+// to compile the other. Both come from the same artwork — the layer named in ROSilicon.icon/icon.json — so the two never
 // drift apart. Large faces are that creature on a squircle drawn here; the 16-
 // and 32-pixel faces are the wordmark instead, because at that size the
 // creature is a pink smudge and the letters are still readable.

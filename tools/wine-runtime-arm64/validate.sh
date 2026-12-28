@@ -24,9 +24,11 @@ for path in bin/wine bin/wineserver "lib/wine/$unix_dir/wine.app/Contents/MacOS/
             "lib/wine/$unix_dir/ntdll.so" "lib/wine/$unix_dir/winemac.so" "lib/wine/$unix_dir/libwow64fex.so" \
             "lib/wine/$unix_dir/libarm64ecfex.so" "lib/wine/$pe_dir/xtajit64.dll" \
             "lib/wine/$pe_dir/ntdll.dll" "lib/wine/$pe_dir/wow64.dll" "lib/wine/$pe_dir/xtajit.dll" \
-            lib/wine/i386-windows/ntdll.dll lib/external/libMoltenVK.dylib; do
+            lib/wine/i386-windows/ntdll.dll; do
   [[ -e "$runtime/$path" ]] || die "missing $path"
 done
+
+[[ ! -e "$runtime/lib/external/libMoltenVK.dylib" ]] || die "carries MoltenVK; build the runtime again"
 
 [[ "$(readlink "$runtime/bin/wine")" == "../lib/wine/$unix_dir/wine.app/Contents/MacOS/wine" ]] \
   || die "bin/wine does not lead to the loader in wine.app"

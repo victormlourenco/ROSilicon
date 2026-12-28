@@ -7,11 +7,10 @@
  * completion handlers are the only other thread, and all they touch is the
  * completed-serial counter.
  *
- * Built once per Wine runtime: x86_64, running under Rosetta like the rest of
- * that Wine's unix side, and arm64 for the native one. Rosetta is why the
- * protocol is shaped the way it is: one call per
- * frame rather than per D3D9 call, and no per-draw work here beyond the Metal
- * calls themselves.
+ * arm64, like the rest of Wine's unix side, while the client is emulated x86.
+ * The protocol keeps crossings between the two rare: one call per frame rather
+ * than per D3D9 call, and no per-draw work here beyond the Metal calls
+ * themselves.
  *
  * Manual retain/release throughout (no ARC), so Metal objects can sit in
  * plain C tables.
@@ -1555,8 +1554,8 @@ static void cmd_destroy_texture(uint32_t id)
 #define TEXTURE_POOL_SIZE 1024
 
 /* What makes two textures interchangeable, as plain data: comparing Metal
- * properties would be a message send each, and under Rosetta a pool lookup
- * made of hundreds of those cost more than the upload itself. */
+ * properties would be a message send each, and a pool lookup made of hundreds of those
+ * was measured to cost more than the upload itself. */
 typedef struct texture_shape {
     uint32_t format, flags, width, height, levels, scale;
 } texture_shape;
@@ -3010,9 +3009,8 @@ static NTSTATUS_T call_shutdown(void *args)
 
 /*
  * The encoding thread. Executing a stream — turning it into Metal calls —
- * is about as much CPU as the client's own recording of it, and under
- * Rosetta both are slow. Done on the client's thread it adds to every frame;
- * done here it overlaps with the client recording the next one. Only one
+ * is about as much CPU as the client's own recording of it. Done on the
+ * client's thread it adds to every frame; done here it overlaps with the client recording the next one. Only one
  * thread ever touches the Metal state: this one, or the client's after a
  * drain, for the calls that need an answer.
  */

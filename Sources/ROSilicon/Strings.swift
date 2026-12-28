@@ -35,10 +35,6 @@ enum Strings {
     static var menuReinstallClient: String { t("menu.reinstall_client") }
     static var menuClientURL: String { t("menu.client_url") }
     static var menuMetalHUD: String { t("menu.metal_hud") }
-    static var menuD3D9Backend: String { t("menu.d3d9_backend") }
-    static var menuD3D9BackendDXVK: String { t("menu.d3d9_backend.dxvk") }
-    static var menuD3D9BackendROMetal: String { t("menu.d3d9_backend.rometal") }
-    static var d3d9BackendHelp: String { t("help.d3d9_backend") }
     static var menuRenderScaleTitle: String { t("menu.render_scale") }
     static var menuRenderScaleNative: String { t("menu.render_scale.native") }
     static var menuRenderScale2x: String { t("menu.render_scale.x2") }
@@ -62,14 +58,6 @@ enum Strings {
     static var menuFrameCapOff: String { t("menu.frame_cap.off") }
     static func menuFrameCapFPS(_ fps: Int) -> String { t("menu.frame_cap.fps", fps) }
     static var frameCapHelp: String { t("help.frame_cap") }
-    static var menuVulkanDriver: String { t("menu.vulkan_driver") }
-    static var menuVulkanKosmicKrisp: String { t("menu.vulkan_driver.kosmickrisp") }
-    static var menuVulkanMoltenVK: String { t("menu.vulkan_driver.moltenvk") }
-    static var vulkanDriverHelp: String { t("help.vulkan_driver") }
-    static var menuX87Backend: String { t("menu.x87_backend") }
-    static var menuX87Sidecar: String { t("menu.x87_backend.sidecar") }
-    static var menuRosettaX87JIT: String { t("menu.x87_backend.rosettax87_jit") }
-    static var menuX87Disabled: String { t("menu.x87_backend.disabled") }
     static var menuCommandShortcuts: String { t("menu.command_shortcuts") }
     static var commandShortcutsHelp: String { t("help.command_shortcuts") }
     static var menuFunctionKeys: String { t("menu.function_keys") }
@@ -149,16 +137,12 @@ enum Strings {
 
     // MARK: - Checklist
 
-    static var itemRosetta: String { t("item.rosetta") }
     static var itemWine: String { t("item.wine") }
     static var itemPrefix: String { t("item.prefix") }
     static var itemClient: String { t("item.client") }
 
     static func wineVersion(_ version: String) -> String { t("detail.wine_version", version) }
     static var notInstalled: String { t("detail.not_installed") }
-    static var rosettaInstalled: String { t("detail.rosetta_installed") }
-    static var rosettaNeedsAppleSilicon: String { t("detail.rosetta_needs_apple_silicon") }
-    static var incompleteInstallAgain: String { t("detail.incomplete_install_again") }
     static var notCreated: String { t("detail.not_created") }
     static var incomplete: String { t("detail.incomplete") }
     static func clientDated(_ date: String) -> String { t("detail.client_dated", date) }
@@ -178,8 +162,6 @@ enum Strings {
     static func stepCheckingWine(_ version: String) -> String {
         t("step.checking_wine", version)
     }
-    static var stepCheckingRosetta: String { t("step.checking_rosetta") }
-    static var stepCheckingSidecar: String { t("step.checking_sidecar") }
     static var stepCreatingPrefix: String { t("step.creating_prefix") }
     static var stepCheckingDownload: String { t("step.checking_download") }
     static var stepDownloadingClient: String { t("step.downloading_client") }
@@ -196,14 +178,8 @@ enum Strings {
 
     static func logInstallingInto(_ path: String) -> String { t("log.installing_into", path) }
     static var logReady: String { t("log.ready") }
-    static func logRemovingOld(_ name: String) -> String {
-        t("log.removing_old", name)
-    }
     static func logUsingWine(_ version: String) -> String { t("log.using_wine", version) }
     static var logUnknownWineVersion: String { t("log.unknown_wine_version") }
-    static var logRosettaOK: String { t("log.rosetta_ok") }
-    static var logSidecarOK: String { t("log.sidecar_ok") }
-    static var logSidecarUnsupported: String { t("log.sidecar_unsupported") }
     static func logPrefixExists(_ path: String) -> String { t("log.prefix_exists", path) }
     static func logCreatingPrefix(_ path: String) -> String { t("log.creating_prefix", path) }
     static var logPrefixReady: String { t("log.prefix_ready") }
@@ -225,18 +201,10 @@ enum Strings {
     static var logRemoved: String { t("log.removed") }
     static var logLaunching: String { t("log.launching") }
     static var logMetalHUD: String { t("log.metal_hud") }
-    static func logD3D9Backend(_ name: String) -> String { t("log.d3d9_backend", name) }
     static func logRenderScale(_ factor: Int) -> String { t("log.render_scale", factor) }
     static func logSprites(_ name: String) -> String { t("log.sprites", name) }
     static var logAntiAliasingFXAA: String { t("log.aa_fxaa") }
     static func logFrameCap(_ fps: Int) -> String { t("log.frame_cap", fps) }
-    static func logVulkanDriver(_ name: String) -> String { t("log.vulkan_driver", name) }
-    static var logRosettaX87JIT: String { t("log.rosettax87_jit") }
-    static var logX87Disabled: String { t("log.x87_disabled") }
-    static var logNativeWine: String { t("log.native_wine") }
-    static func logX87NeedsMacOS(_ version: Int) -> String {
-        t("log.x87_needs_macos", version)
-    }
     static var logCommandShortcutsOn: String { t("log.command_shortcuts_on") }
     static var logCommandShortcutsOff: String { t("log.command_shortcuts_off") }
     static var logFunctionKeysStandard: String { t("log.function_keys_standard") }
@@ -268,11 +236,6 @@ enum Strings {
     static func errorWineRuntimeMissing(_ path: String) -> String {
         t("error.wine_runtime_missing", path)
     }
-    static func errorSidecarMissing(_ path: String) -> String { t("error.sidecar_missing", path) }
-    static func errorRosettaMissing(_ command: String) -> String {
-        t("error.rosetta_missing", command)
-    }
-    static var errorNotAppleSilicon: String { t("error.not_apple_silicon") }
     static func errorBundledToolMissing(_ name: String, _ folder: String) -> String {
         t("error.bundled_tool_missing", name, folder)
     }

@@ -2,8 +2,8 @@
 
 ```sh
 make rometal         # -> .rometal, a couple of seconds
-make rometal-test    # the pixel test, under .wine-runtime
-make rometal-bench   # ROMetal against DXVK on the Ragnarok-shaped load
+make rometal-test    # the pixel test, under .wine-runtime-arm64
+make rometal-bench   # ROMetal on the Ragnarok-shaped load
 make                 # the app, with ROMetal in it
 make bundle          # validates .rometal with the rest, then the .app and .dmg
 ```

@@ -15,10 +15,7 @@ já carrega tudo, menos o cliente do jogo, que ele baixa para você.
 - Um Mac com **Apple Silicon** — M1, M2, M3, M4 ou mais recente. Macs com Intel
   não são compatíveis. (Menu Apple › **Sobre Este Mac**: a linha do chip precisa
   dizer *Apple*.)
-- **macOS 14 Sonoma** ou mais recente.
-- **Rosetta 2.** Se você nunca instalou, abra o Terminal e execute
-  `softwareupdate --install-rosetta`. O aplicativo também verifica e avisa em um
-  segundo se estiver faltando.
+- **macOS 27** ou mais recente. O Rosetta 2 não é necessário.
 - Cerca de **12 GB livres** no disco. Só o cliente do jogo tem uns 4,8 GB para
   baixar.
 
@@ -34,21 +31,8 @@ Abra a imagem de disco baixada e arraste o **ROSilicon** para a pasta
 
 ## 3. Abra pela primeira vez
 
-Na primeira vez o macOS vai se recusar a abrir, dizendo que não consegue
-verificar o desenvolvedor. Isso é esperado: o aplicativo não é assinado com um
-certificado pago de desenvolvedor da Apple, então o seu Mac não tem como
-confirmar quem o criou.
-
-1. Abra os **Ajustes do Sistema › Privacidade e Segurança**.
-2. Role até o aviso sobre o ROSilicon e clique em **Abrir Assim Mesmo**.
-3. Abra o aplicativo de novo e confirme.
-
-Isso é feito uma única vez. Em versões mais antigas do macOS, basta clicar no
-aplicativo com o botão direito e escolher **Abrir**.
-
-> Se **Abrir Assim Mesmo** não aparecer, abra o Terminal, execute
-> `xattr -dr com.apple.quarantine /Applications/ROSilicon.app` e abra o
-> aplicativo em seguida.
+O macOS avisa que o aplicativo foi baixado da internet e pergunta se você quer
+abri-lo. Clique em **Abrir**. Isso é feito uma única vez.
 
 ## 4. Instale o jogo
 
@@ -57,10 +41,9 @@ ponto está:
 
 | | |
 |---|---|
-| **Rosetta 2** | Verificado primeiro, para que um Mac sem ele saiba na hora — e não depois de vários gigabytes. |
 | **Runtime do Wine** | Já vem dentro do aplicativo. Nada para baixar. |
 | **Prefixo do Wine** | O ambiente Windows em que o jogo roda, criado para você. |
-| **Cliente do jogo** | Cerca de 4,8 GB, baixados do servidor oficial, verificados e extraídos. |
+| **Cliente do jogo** | Cerca de 4,8 GB, baixados do servidor oficial, verificados e extraídos. Se uma versão anterior já instalou o jogo, ele é copiado de lá. |
 
 O download é a parte demorada. Se ele for interrompido — você fecha o
 aplicativo, o Wi-Fi cai — clique em **Instalar** de novo e ele continua de onde
@@ -96,11 +79,9 @@ Eles ficam no **menu `…`**, no canto superior direito da janela, e cada escolh
 
 | Problema | O que fazer |
 |---|---|
-| "O ROSilicon não pode ser aberto" ou "está danificado" | É a assinatura que falta, não um download corrompido — veja o passo 3. |
-| Para na hora, pedindo o Rosetta | Execute `softwareupdate --install-rosetta` no Terminal e clique em **Instalar** de novo. |
 | O download trava ou falha | Clique em **Instalar** de novo. Ele continua e confere o que já baixou. |
 | F1–F12 mudam o brilho durante o jogo | Ligue **Usar F1–F12 como teclas de função no jogo** no menu `…`. |
-| O jogo está lento, trava ou não abre | Segure **⌥ Option** com o menu `…` aberto, mude a **Tradução x87** para **Nenhuma (Rosetta padrão)** e tente de novo. É mais lento, mas separa um problema da aceleração de um problema do jogo. |
+| O jogo trava ou não abre | Mande o registro para nós, como abaixo. |
 
 Continua travado? Segure **⌥ Option** no menu `…`, escolha **Copiar registro** e
 [abra uma issue](https://github.com/victormlourenco/ROSilicon/issues) com ele

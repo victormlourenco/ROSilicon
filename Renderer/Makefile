@@ -4,7 +4,7 @@
 #     make test            the pixel tests: Direct3D 9, plain and Ex, then DirectX 7
 #     make test-d3d9       the Direct3D 9 pixel test only, plain and Ex
 #     make test-dx7        the DirectX 7 pixel test only
-#     make bench           ROMetal against DXVK on the Ragnarok-shaped load
+#     make bench           ROMetal on the Ragnarok-shaped load
 #     make validate        check what is staged, as the app's build does
 #     make debug           -O0 -g, unstripped, for gdb and addr2line
 #     make clean           remove the staged ROMetal and its intermediates
@@ -15,7 +15,7 @@
 # under the Wine runtime, validate.sh checks the result.
 #
 # ROMETAL=<dir> stages somewhere other than .rometal; WINE_RUNTIME=<dir>
-# runs the tests and the benchmark under a Wine other than .wine-runtime.
+# runs the tests and the benchmark under a Wine other than .wine-runtime-arm64.
 
 HERE    := $(abspath $(dir $(lastword $(MAKEFILE_LIST))))
 ROOT    := $(abspath $(HERE)/..)

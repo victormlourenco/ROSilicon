@@ -17,8 +17,8 @@ enum BundledToolsError: LocalizedError {
 /// Support/ROSilicon: a prefix per profile, each with its own game, and
 /// `profile` is the one every prefix path below points into. Wine
 /// is not among them — it runs from inside the app bundle, which also carries
-/// DXVK, x87sidecar and the Steam stub, so the launcher downloads nothing but
-/// the game client and can live anywhere, /Applications included.
+/// ROMetal and the Steam stub, so the launcher downloads nothing but the game
+/// client and can live anywhere, /Applications included.
 struct Paths: Sendable {
     static let defaultClientURL = URL(string:
         "https://ro1patch.gnjoylatam.com/LIVE/client/LATAM_RO1_Live_20260601_091136.tar")!
@@ -37,7 +37,6 @@ struct Paths: Sendable {
     var wineRoot: URL { Self.bundledWineRoot }
     var wine: URL { wineRoot.appending(path: "bin/wine") }
     var wineserver: URL { wineRoot.appending(path: "bin/wineserver") }
-    var wineExternalLibs: URL { wineRoot.appending(path: "lib/external") }
 
     /// One of Wine's own tools beside `wine` itself, e.g. winecfg.
     func wineTool(_ name: String) -> URL { wineRoot.appending(path: "bin/" + name) }
@@ -52,25 +51,24 @@ struct Paths: Sendable {
     /// d3d9.dll once its own folder holds none.
     var syswow64: URL { driveC.appending(path: "windows/syswow64") }
 
-    /// Where the run's Direct3D 9 is linked into the prefix — DXVK's d3d9.dll
-    /// or ROMetal's, whichever the backend named: the system folder rather
-    /// than the game's, so it is not something a reinstall of the client can
-    /// drop and every 32-bit program in the prefix sees the same Direct3D 9.
-    var dxvkLink: URL { syswow64.appending(path: "d3d9.dll") }
+    /// Where ROMetal's Direct3D 9 is linked into the prefix: the system folder
+    /// rather than the game's, so it is not something a reinstall of the client
+    /// can drop and every 32-bit program in the prefix sees the same one.
+    var d3d9Link: URL { syswow64.appending(path: "d3d9.dll") }
 
     /// Where ROMetal's bridge is linked into the prefix, so Wine can find the
     /// builtin by name; see `GameRunner.prepare()`.
     var rometalBridgeLink: URL { syswow64.appending(path: "rometal.dll") }
 
-    /// Where ROMetal's DirectDraw is linked into the prefix for a ROMetal
-    /// run, over the placeholder wineboot wrote for Wine's own; see
-    /// `GameRunner.prepare()`.
+    /// Where ROMetal's DirectDraw is linked into the prefix, over the
+    /// placeholder wineboot wrote for Wine's own; see `GameRunner.prepare()`.
     var ddrawLink: URL { syswow64.appending(path: "ddraw.dll") }
 
-    /// Where versions up to 0.2.0 put that link, beside Ragexe.exe. Windows
-    /// searches the program's own folder first, so one left there would still
-    /// be the d3d9.dll the client loads; `prepare()` clears it.
-    var legacyDXVKLink: URL { gameDir.appending(path: "d3d9.dll") }
+    /// Where versions up to 0.2.0 put a d3d9.dll link, beside Ragexe.exe. It
+    /// comes along when the client is copied from such an install, and Windows
+    /// searches the program's own folder first, so it would be the d3d9.dll
+    /// the client loads; `prepare()` clears it.
+    var legacyD3D9Link: URL { gameDir.appending(path: "d3d9.dll") }
 
     /// Wine's stamp saying the prefix is as new as the runtime that booted
     /// it. wineboot compares it against wine.inf and skips the install that
@@ -95,8 +93,8 @@ struct Paths: Sendable {
             && fm.fileExists(atPath: syswow64.appending(path: "kernel32.dll").path)
     }
 
-    /// Where the app keeps everything it ships with: the Wine runtime, DXVK,
-    /// x87sidecar and the Steam stub.
+    /// Where the app keeps everything it ships with: the Wine runtime,
+    /// ROMetal and the Steam stub.
     ///
     /// Normally the app's own Resources/. `RO_TOOLS` points somewhere else when
     /// the code runs outside a bundle, as it does under `swift run`.
@@ -110,106 +108,37 @@ struct Paths: Sendable {
     /// The Wine runtime inside the app bundle, put there by `build.sh`.
     static var bundledWineRoot: URL { bundledTools.appending(path: "Wine") }
 
-    /// The three helper binaries, read where they lie in the app. The prefix
-    /// links to the two Windows ones rather than holding copies — DXVK into
-    /// `syswow64`, the stub into drive_c; `prepare()` rewrites those links on
+    /// The Steam stub and ROMetal are read where they lie in the app. The
+    /// prefix links to them rather than holding copies — ROMetal into
+    /// `syswow64`, the stub into drive_c; `prepare()` checks those links on
     /// every launch, so they follow the app when it moves.
     static var steamStub: URL { bundledTools.appending(path: "steam_stub.exe") }
 
-    /// DXVK is built once per driver: K0bin's master for KosmicKrisp, and the
-    /// patched moltenvk-version branch, with its Metal workarounds, for
-    /// MoltenVK. `prepare()` links the one the run's driver asks for, so the
-    /// menu switches the DXVK along with the driver.
-    static func dxvkDLL(for driver: VulkanDriver) -> URL {
-        switch driver {
-        case .kosmicKrisp: bundledTools.appending(path: "kosmickrisp/d3d9.dll")
-        case .moltenVK: bundledTools.appending(path: "d3d9.dll")
-        }
-    }
-
-    /// Where `build.sh` stages ROMetal, when it was built.
+    /// Where `build.sh` stages ROMetal, the renderer (`Renderer/`): the
+    /// client's Direct3D 9 and Direct3D 7 straight onto Metal.
     static var rometalFolder: URL { bundledTools.appending(path: "rometal") }
 
-    /// ROMetal's `d3d9.dll` — a whole Direct3D 9, so it replaces DXVK rather
-    /// than sitting beside it.
     static var rometalDLL: URL { rometalFolder.appending(path: "d3d9.dll") }
 
-    /// ROMetal's `ddraw.dll`: DirectDraw 7 and Direct3D 7 on the same Metal
-    /// backend, for when the client's own settings pick its DirectX 7
-    /// renderer.
+    /// DirectDraw 7 and Direct3D 7, for when the client's own settings pick
+    /// its DirectX 7 renderer.
     static var rometalDDrawDLL: URL { rometalFolder.appending(path: "ddraw.dll") }
 
-    /// Wine's own `ddraw.dll`, the builtin a prefix's placeholder stands for.
-    /// What `prepare()` links back when a run that is not ROMetal's finds
-    /// ROMetal's still in place.
-    static var wineDDrawDLL: URL {
-        bundledWineRoot.appending(path: "lib/wine/i386-windows/ddraw.dll")
-    }
-
-    /// ROMetal's unixlib, where Metal actually is, inside the bundled Wine
-    /// tree beside the `i386-windows/rometal.dll` it belongs to. `build.sh`
-    /// puts both there before the bundle is signed, since Wine looks for
-    /// builtins in its own lib/wine in every process — including the client,
-    /// which the launcher's environment does not reach. Its presence is what
-    /// says the bridge is there at all.
+    /// ROMetal's bridge, inside the bundled Wine tree with the unixlib it
+    /// reaches Metal through, `aarch64-unix/rometal.so`. `build.sh` puts both
+    /// there before the bundle is signed, since Wine looks for builtins in its
+    /// own lib/wine in every process — including the client, which the
+    /// launcher's environment does not reach.
     static var rometalBridgeDLL: URL {
         bundledWineRoot.appending(path: "lib/wine/i386-windows/rometal.dll")
     }
 
-    static var rometalUnixlib: URL {
-        bundledWineRoot.appending(
-            path: "lib/wine/\(WineArchitecture.bundled.unixFolder)/rometal.so")
-    }
-
-    /// The `d3d9.dll` a run links into the prefix: ROMetal's when the menu
-    /// asks for it and the app was built with it, and otherwise the DXVK
-    /// built for `driver`.
-    static func d3d9DLL(for backend: D3D9Backend, vulkan driver: VulkanDriver) -> URL {
-        switch backend {
-        case .dxvk: dxvkDLL(for: driver)
-        case .rometal: rometalDLL
-        }
-    }
-
-    /// The arm64 helper Wine's loader re-execs itself under. nil when the app
-    /// was built without it, which is the only way it can be absent.
-    static var x87Sidecar: URL? {
-        let sidecar = bundledTools.appending(path: "x87sidecar")
-        return FileManager.default.isExecutableFile(atPath: sidecar.path) ? sidecar : nil
-    }
-
-    /// rosettax87_jit, the x87 hook offered instead of x87sidecar behind ⌥:
-    /// its loader and the runtime it injects, which travel together.
-    static var rosettaX87JITFolder: URL { bundledTools.appending(path: "rosettax87_jit") }
-
-    /// rosettax87_jit's loader, nil when the app was built without it.
-    static var rosettaX87JIT: URL? { rosettaX87JIT(in: rosettaX87JITFolder) }
-
-    /// The loader in `folder`, provided libRuntimeRosettax87 is beside it: the
-    /// loader reads the runtime from its own folder, so one without the other
-    /// is no hook at all.
-    static func rosettaX87JIT(in folder: URL) -> URL? {
-        let fm = FileManager.default
-        let loader = folder.appending(path: "runtime_loader")
-        guard fm.isExecutableFile(atPath: loader.path),
-              fm.fileExists(atPath: folder.appending(path: "libRuntimeRosettax87").path)
-        else { return nil }
-        return loader
-    }
-
-    static func bundledToolNames(for architecture: WineArchitecture) -> [String] {
-        switch architecture {
-        case .x86_64: ["d3d9.dll", "steam_stub.exe", "x87sidecar"]
-        case .arm64: ["rometal/d3d9.dll", "steam_stub.exe"]
-        }
-    }
+    static let bundledToolNames = ["rometal/d3d9.dll", "rometal/ddraw.dll", "steam_stub.exe"]
 
     /// Everything the app must carry for an install to be possible. Throws
     /// naming the first one missing, which means a build that left it out.
     static func verifyBundledTools() throws {
-        // The hook patches Rosetta, so an app with the arm64 Wine has none.
-        // That app has no DXVK either, only ROMetal.
-        for name in bundledToolNames(for: .bundled) {
+        for name in bundledToolNames {
             let url = bundledTools.appending(path: name)
             guard FileManager.default.fileExists(atPath: url.path) else {
                 throw BundledToolsError.missing(name, bundledTools)
@@ -236,67 +165,43 @@ struct Paths: Sendable {
     }
 
     /// Environment shared by every Wine invocation — the Swift side of `wine_env`.
-    /// `x87` is the hook 32-bit programs run under; only the ⌥ menu's choice
-    /// for the game and Wine's tools ever asks for anything but the default.
-    /// `vulkan` is the driver DXVK renders through; only the ⌥ menu's choice
-    /// ever asks for anything but the default.
-    func wineEnvironment(x87: X87Backend = .default,
-                         vulkan: VulkanDriver = .default) -> [String: String] {
+    func wineEnvironment() -> [String: String] {
         var env = ProcessInfo.processInfo.environment
         env["WINEPREFIX"] = prefix.path
         env["WINELOADER"] = wine.path
         env["WINESERVER"] = wineserver.path
-        // Wine's loader re-execs itself under `x87sidecar --cooperative` or
-        // rosettax87_jit's `runtime_loader`, whichever is named here, and
-        // under neither when the hook is disabled. That is what makes the
-        // client's legacy x87 float code fast on Apple Silicon. The loader
-        // tries X87_SIDECAR_PATH first, so both are cleared — one inherited
-        // from whoever started the launcher included — and only the chosen
-        // one is set.
-        //
-        // `onThisMac` is what keeps a Mac older than macOS 26 out of the
-        // hooks. Every wine the launcher starts is given its environment
-        // here — the game, wineboot, winecfg, the registry edit — so this is
-        // the one place that has to hold for none of them to be hooked.
-        let chosen = x87.onThisMac
-        for key in X87Backend.environmentKeys { env[key] = nil }
-        if let key = chosen.environmentKey, let hook = chosen.executable { env[key] = hook.path }
-        WineArchitecture.bundled.configureEmulator(&env)
-        // Wine's Vulkan is the Khronos loader, and this is the one driver it
-        // loads — here, so wineboot and winecfg see the same GPU the game does.
-        // `onThisMac` for the same reason the hook's is: a preference carried
-        // from a newer Mac must not name KosmicKrisp where it cannot run.
-        for key in VulkanDriver.inheritedKeys { env[key] = nil }
-        env["VK_DRIVER_FILES"] = wineRoot.appending(path: vulkan.onThisMac.manifest).path
+        // FEX, which runs the client's x86 code inside Wine, emulates x87's
+        // 80-bit registers in software unless told that doubles will do, and
+        // the client itself asks for less precision than that.
+        env["FEX_X87REDUCEDPRECISION"] = env["FEX_X87REDUCEDPRECISION"] ?? "1"
         // msync: events, mutexes and semaphores wait on Mach primitives in
-        // process instead of a round trip to the wineserver, which runs as
-        // translated x86_64 here. Set for every wine, because a server and
-        // its clients must agree on it. WINEMSYNC=0 in the launcher's own
-        // environment turns it off, for telling an msync bug from the game's.
+        // process instead of a round trip to the wineserver. Set for every
+        // wine, because a server and its clients must agree on it. WINEMSYNC=0
+        // in the launcher's own environment turns it off, for telling an msync
+        // bug from the game's.
         env["WINEMSYNC"] = env["WINEMSYNC"] ?? "1"
-        // Wine dlopen()s freetype, gnutls, the Vulkan loader and SDL2 by leaf
-        // name; the bundle keeps them here rather than relying on a system copy.
-        let dyld = env["DYLD_LIBRARY_PATH"].map { ":\($0)" } ?? ""
-        env["DYLD_LIBRARY_PATH"] = wineExternalLibs.path + dyld
         env["PATH"] = wineRoot.appending(path: "bin").path + ":" + (env["PATH"] ?? "/usr/bin:/bin")
         return env
     }
 
     /// Where the launcher installs, by default
-    /// ~/Library/Application Support/ROSilicon, or ROSilicon-arm64 with the
-    /// arm64 Wine. `RO_ROOT` overrides it.
+    /// ~/Library/Application Support/ROSilicon-arm64. `RO_ROOT` overrides it.
     static var installRoot: URL {
         if let override = ProcessInfo.processInfo.environment["RO_ROOT"] {
             return URL(filePath: override).standardizedFileURL
         }
-        return defaultInstallRoot(for: .bundled)
+        return applicationSupport.appending(path: "ROSilicon-arm64")
     }
 
-    static func defaultInstallRoot(for architecture: WineArchitecture) -> URL {
-        let base = FileManager.default.urls(
+    /// Where the versions with the x86_64 Wine installed. A prefix holds the
+    /// 64-bit system DLLs of the Wine that booted it, so this Wine cannot use
+    /// those; the client inside one is only copied out, never written to.
+    static var x86InstallRoot: URL { applicationSupport.appending(path: "ROSilicon") }
+
+    private static var applicationSupport: URL {
+        FileManager.default.urls(
             for: .applicationSupportDirectory, in: .userDomainMask).first
             ?? URL(filePath: NSHomeDirectory()).appending(path: "Library/Application Support")
-        return base.appending(path: architecture.installFolder)
     }
 
     static func locateRoot(profile: Profile = .default) -> Paths {

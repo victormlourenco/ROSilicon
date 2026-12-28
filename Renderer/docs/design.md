@@ -6,9 +6,9 @@ Why it exists, what it is made of, and what happens to a frame on its way to Met
 
 Ragnarok is fixed-function Direct3D 9 drawing thousands of one-quad
 `DrawPrimitiveUP` sprites a frame, and every layer between the client and the
-GPU runs as translated x86 under Rosetta. DXVK is built for the opposite
-case: shaders, big draws, and a state tracker shaped by Vulkan. Most of what
-it costs here is per-draw plumbing. [d9mt](https://github.com/neo773/d9mt-v2)
+GPU on the client's side runs as emulated x86. DXVK, which the launcher shipped
+before, is built for the opposite case: shaders, big draws, and a state tracker
+shaped by Vulkan. Most of what it costs here is per-draw plumbing. [d9mt](https://github.com/neo773/d9mt-v2)
 removes Vulkan but keeps DXVK's front end and its shader translation.
 
 ROMetal is built around what this client does:
@@ -34,15 +34,15 @@ ROMetal is built around what this client does:
 ## Measured
 
 `make rometal-bench` runs [`Renderer/test/upbench.cpp`](../test/upbench.cpp),
-the Ragnarok-shaped load [DXVK](../../docs/dxvk.md) is measured with. Per frame it draws
+a Ragnarok-shaped load. Per frame it draws
 3,000 one-quad UP sprites, 30% of them world-transformed, with a texture change
 every four, and presents every tenth frame so the time is work and not vsync.
-It runs the same executable under the same Wine on ROMetal and on the DXVK the
-app ships, on MoltenVK. On an M4 Max:
+Measured on an M4 Max when the app still shipped DXVK on MoltenVK, both under
+the x86_64 Wine and Rosetta 2:
 
 | | ms per frame |
 |---|---|
-| DXVK (`.d9vk`) on MoltenVK | 2.38–2.56 |
+| DXVK on MoltenVK | 2.38–2.56 |
 | ROMetal | 1.22–1.24 |
 
 ROMetal's statistics (`ROMETAL_STATS=1`) for that run show all 30,000 draws
@@ -55,7 +55,7 @@ Renderer/include/rometal_protocol.h  the wire format, shared by both sides
 Renderer/d3d9/                       d3d9.dll — i686 PE, C++, the D3D9 API
 Renderer/ddraw/                      ddraw.dll — i686 PE, DirectDraw 7 / D3D7 on that D3D9
 Renderer/bridge/rometal.c            rometal.dll — i686 PE, a Wine builtin
-Renderer/unix/rometal_unix.m         rometal.so — x86_64 Mach-O, Metal
+Renderer/unix/rometal_unix.m         rometal.so — arm64 Mach-O, Metal
 Renderer/unix/ffp.metal              the shaders, compiled at build time
 Renderer/test/ffptest.cpp            the pixel test
 Renderer/test/dx7test.cpp            the DirectX 7 pixel test
@@ -70,15 +70,15 @@ bridge inside the bundled Wine tree:
 Resources/rometal/d3d9.dll
 Resources/rometal/ddraw.dll
 Resources/Wine/lib/wine/i386-windows/rometal.dll
-Resources/Wine/lib/wine/x86_64-unix/rometal.so
+Resources/Wine/lib/wine/aarch64-unix/rometal.so
 ```
 
-`d3d9.dll` is linked into the prefix's `syswow64` like DXVK's, and loaded
+`d3d9.dll` is linked into the prefix's `syswow64`, and loaded
 native-first with `d3d9=n,b`. It reaches Metal through `rometal.dll`, which
 does nothing but forward `rometal_call` to its unixlib. Wine gives a PE DLL a
 unixlib only when the DLL is a builtin (`make-builtin.py` stamps the marker
 `winebuild --builtin` would) and was found in a Wine library folder. It then
-loads `rometal.so` from the `x86_64-unix` folder beside the `i386-windows`
+loads `rometal.so` from the `aarch64-unix` folder beside the `i386-windows`
 folder it found the DLL in.
 
 The bridge has to be in Wine's own `lib/wine`, which is why `build.sh`
@@ -95,7 +95,7 @@ Wine's own builtins, and a prefix made before the bridge existed has none for
 `windows/syswow64/rometal.dll` to the bridge in the bundled tree on every
 ROMetal launch, the way it links `d3d9.dll`. Wine sees the builtin marker in
 the linked file and loads the real one, unixlib and all. The test scripts
-still use `WINEDLLPATH` against an unmodified `.wine-runtime`.
+still use `WINEDLLPATH` against an unmodified `.wine-runtime-arm64`.
 
 Under Wine's new WoW64 a 32-bit PE's memory is directly addressable from the
 64-bit unix side. Every parameter block in the protocol is made of
@@ -149,7 +149,7 @@ Ragexe make the rest of it different:
 ## The encoding thread
 
 Executing a stream into Metal costs about as much CPU as the client's own
-recording of it, and under Rosetta both are slow. So `rometal.so` executes
+recording of it. So `rometal.so` executes
 streams on a thread of its own (`rometal-encoder`). A submit queues the
 stream and returns, and the client records the next frame meanwhile.
 `d3d9.dll` writes into three stream buffers in turn, and a submit returns as

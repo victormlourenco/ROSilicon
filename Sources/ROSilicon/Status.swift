@@ -2,7 +2,7 @@ import Foundation
 
 /// What is installed right now — the checklist the window shows.
 struct Status: Sendable {
-    enum State: Sendable { case ok, warning, missing }
+    enum State: Sendable { case ok, missing }
 
     struct Item: Identifiable, Sendable {
         let id: String
@@ -29,35 +29,11 @@ struct Status: Sendable {
         let fm = FileManager.default
         var status = Status()
 
-        // 0. Rosetta 2, which every x86 instruction below the launcher needs.
-        //    It gates installing, not playing: the check reads paths Apple owns
-        //    and could move, and a wrong answer must not be able to lock
-        //    someone out of a game that is already installed and working.
-        //    The arm64 Wine has no use for it, so there is no line for it.
-        if WineArchitecture.bundled.usesRosetta {
-            let rosetta = Rosetta.state
-            let rosettaDetail: String = switch rosetta {
-            case .ready: Strings.rosettaInstalled
-            case .missing: Strings.notInstalled
-            case .notAppleSilicon: Strings.rosettaNeedsAppleSilicon
-            }
-            let rosettaState: State = switch rosetta {
-            case .ready: .ok
-            case .missing: .missing
-            case .notAppleSilicon: .warning
-            }
-            status.items.append(Item(
-                id: "rosetta", title: Strings.itemRosetta,
-                detail: rosettaDetail, state: rosettaState))
-        }
-
-        // 1. The Wine runtime, which rides inside the app together with
-        //    x87sidecar: there is nothing to install, only to check. It is
-        //    missing only from a build assembled without one.
-        let version = Paths.bundledWineVersion
-        let wineUsable = fm.isExecutableFile(atPath: paths.wine.path)
-        let hookReady = !WineArchitecture.bundled.usesRosetta || Paths.x87Sidecar != nil
-        if let version, wineUsable, hookReady {
+        // 1. The Wine runtime, which rides inside the app: there is nothing to
+        //    install, only to check. It is missing only from a build assembled
+        //    without one.
+        if let version = Paths.bundledWineVersion,
+           fm.isExecutableFile(atPath: paths.wine.path) {
             status.wineReady = true
             status.items.append(Item(
                 id: "wine", title: Strings.itemWine,
@@ -65,9 +41,7 @@ struct Status: Sendable {
         } else {
             status.items.append(Item(
                 id: "wine", title: Strings.itemWine,
-                detail: version == nil || !wineUsable
-                    ? Strings.notInstalled : Strings.incompleteInstallAgain,
-                state: .missing))
+                detail: Strings.notInstalled, state: .missing))
         }
 
         // 2. The Wine prefix, named by where it sits in the install folder so

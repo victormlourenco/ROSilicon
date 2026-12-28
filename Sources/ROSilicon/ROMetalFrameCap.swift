@@ -1,7 +1,7 @@
 import Foundation
 
 /// The most frames a second ROMetal lets the client draw, chosen in the
-/// ROMetal settings once ROMetal is the backend.
+/// ROMetal settings.
 ///
 /// The client draws a frame on every pass of its main loop, but its world
 /// only moves on a tick of about 62.5 Hz, so on a 120 Hz display about half
