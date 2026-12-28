@@ -183,6 +183,7 @@ enum Strings {
     static var stepCreatingPrefix: String { t("step.creating_prefix") }
     static var stepCheckingDownload: String { t("step.checking_download") }
     static var stepDownloadingClient: String { t("step.downloading_client") }
+    static var stepCopyingClient: String { t("step.copying_client") }
     static var stepVerifying: String { t("step.verifying") }
     static var stepExtracting: String { t("step.extracting") }
     static func stepExtractingCount(_ files: Int) -> String { t("step.extracting_count", files) }
@@ -209,6 +210,7 @@ enum Strings {
     static func logClientInstalled(_ path: String) -> String { t("log.client_installed", path) }
     static func logQuerying(_ url: String) -> String { t("log.querying", url) }
     static func logDownloadingClient(_ size: String) -> String { t("log.downloading_client", size) }
+    static func logCopyingClient(_ path: String) -> String { t("log.copying_client", path) }
     static var logVerifying: String { t("log.verifying") }
     static var logMD5OK: String { t("log.md5_ok") }
     static func logExtractingTo(_ path: String) -> String { t("log.extracting_to", path) }
@@ -231,6 +233,7 @@ enum Strings {
     static func logVulkanDriver(_ name: String) -> String { t("log.vulkan_driver", name) }
     static var logRosettaX87JIT: String { t("log.rosettax87_jit") }
     static var logX87Disabled: String { t("log.x87_disabled") }
+    static var logNativeWine: String { t("log.native_wine") }
     static func logX87NeedsMacOS(_ version: Int) -> String {
         t("log.x87_needs_macos", version)
     }

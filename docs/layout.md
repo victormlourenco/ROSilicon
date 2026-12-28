@@ -11,6 +11,8 @@ Packaging/RosettaX87JIT/ the hashes of the bundled rosettax87_jit
 Packaging/D9VK/          the DXVK source locks, one per Vulkan driver, and their patches
 Packaging/KosmicKrisp/   the Mesa and Vulkan loader source lock
 tools/wine-runtime/      build, assemble, validate, package and restore the runtime
+tools/wine-runtime-arm64/  build, sign and validate the arm64 runtime
+tools/notarize.sh        has Apple notarize the arm64 app and its disk image
 tools/steam-stub/        the Steam stub's source, and the scripts around it
 tools/d9vk/              build and validate DXVK's d3d9.dll
 tools/kosmickrisp/       build the x86_64 Vulkan loader and KosmicKrisp

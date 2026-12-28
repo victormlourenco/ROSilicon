@@ -70,6 +70,7 @@ struct Installer: Sendable {
     /// Checks Rosetta before a byte is downloaded, so a Mac without it hears
     /// about it in a second rather than after several gigabytes.
     func verifyRosetta() async throws {
+        guard WineArchitecture.bundled.usesRosetta else { return }
         await reporter.step(Strings.stepCheckingRosetta)
         switch await Rosetta.verify() {
         case .ready: await reporter.log(Strings.logRosettaOK)
@@ -114,6 +115,7 @@ struct Installer: Sendable {
 
     /// Validates the x87 hook against the Rosetta build actually installed.
     func probeSidecar() async throws {
+        guard WineArchitecture.bundled.usesRosetta else { return }
         // Before macOS 26 no hook runs, so there is nothing to probe and a
         // missing one is not a reason to refuse the install: the client goes
         // under stock Rosetta either way.
@@ -150,6 +152,10 @@ struct Installer: Sendable {
 
         var environment = paths.wineEnvironment()
         environment["WINEDEBUG"] = "-all"
+        // Booting a prefix registers Wine's .NET, which offers to download Wine
+        // Mono in a window of its own and waits there for an answer. The client
+        // has no use for .NET, so it is left out, for this one run.
+        environment["WINEDLLOVERRIDES"] = "mscoree="
         let status = try await Shell.run(
             paths.wine, ["wineboot", "--init"], environment: environment
         ) { line in await reporter.log(line) }
@@ -166,6 +172,11 @@ struct Installer: Sendable {
         if FileManager.default.fileExists(atPath: paths.ragexe.path) && !force {
             await reporter.log(Strings.logClientInstalled(paths.gameDir.path))
             return
+        }
+
+        if !force, WineArchitecture.bundled == .arm64 {
+            let other = Paths(root: Paths.defaultInstallRoot(for: .x86_64), profile: paths.profile)
+            if try await copyClient(from: other) { return }
         }
 
         await reporter.step(Strings.stepCheckingDownload)
@@ -212,6 +223,36 @@ struct Installer: Sendable {
 
         await reporter.log(Strings.logRemovingFolder(paths.downloads.lastPathComponent))
         try? FileManager.default.removeItem(at: paths.downloads)
+    }
+
+    /// Takes the client from another install's prefix instead of downloading
+    /// it again, and says whether there was one. On APFS, where both installs
+    /// normally are, the copy shares its blocks with the original: it costs
+    /// neither time nor space, and from there each is patched on its own.
+    ///
+    /// It is copied beside the game folder and renamed into place, so one cut
+    /// short is never taken for a client.
+    func copyClient(from other: Paths) async throws -> Bool {
+        let fm = FileManager.default
+        guard fm.fileExists(atPath: other.ragexe.path),
+              other.gameDir.standardizedFileURL != paths.gameDir.standardizedFileURL
+        else { return false }
+        // Whatever is there without a Ragexe.exe, someone or an extraction cut
+        // short left it: not this copy's to replace.
+        let existing = (try? fm.contentsOfDirectory(atPath: paths.gameDir.path)) ?? []
+        guard existing.isEmpty else { return false }
+
+        await reporter.step(Strings.stepCopyingClient)
+        await reporter.log(Strings.logCopyingClient(other.gameDir.path))
+        let parent = paths.gameDir.deletingLastPathComponent()
+        let partial = parent.appending(path: ".Ragnarok.partial")
+        try fm.createDirectory(at: parent, withIntermediateDirectories: true)
+        try? fm.removeItem(at: partial)
+        try fm.copyItem(at: other.gameDir, to: partial)
+        if fm.fileExists(atPath: paths.gameDir.path) { try fm.removeItem(at: paths.gameDir) }
+        try fm.moveItem(at: partial, to: paths.gameDir)
+        await reporter.log(Strings.logClientInstalled(paths.gameDir.path))
+        return true
     }
 
     // MARK: - Extras

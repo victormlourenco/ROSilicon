@@ -1,0 +1,45 @@
+Subject: winemac: Ignore momentum scroll events.
+
+
+diff --git a/dlls/winemac.drv/cocoa_app.m b/dlls/winemac.drv/cocoa_app.m
+index 6ef9ba2..9330981 100644
+--- a/dlls/winemac.drv/cocoa_app.m
++++ b/dlls/winemac.drv/cocoa_app.m
+@@ -1725,6 +1725,14 @@ - (void) handleScrollWheel:(NSEvent*)theEvent
+         int x_scroll = 0, y_scroll = 0;
+         WineWindow* window;
+ 
++        /* Do not turn macOS trackpad momentum into Windows wheel input.  Games
++           commonly bind the wheel to discrete actions such as camera zoom, for
++           which events continuing after the fingers have lifted are harmful.
++           Physical wheels and the direct phase of trackpad gestures report no
++           momentum phase and continue through the normal path below. */
++        if ([theEvent momentumPhase] != NSEventPhaseNone)
++            return;
++
+         if (mouseCaptureWindow)
+             window = mouseCaptureWindow;
+         else
+@@ -1789,13 +1797,16 @@ - (void) handleScrollWheel:(NSEvent*)theEvent
+                    So, negate the X scroll value to translate. */
+                 x = -x;
+ 
+-                /* The x,y values so far are in pixels.  Win32 expects to receive some
+-                   fraction of WHEEL_DELTA == 120.  By my estimation, that's roughly
+-                   6 times the pixel value. */
+-                x *= 6;
+-                y *= 6;
++                /* Convert clicky-wheel distances to Windows wheel units.  Leave
++                   continuous devices in points and quantize them below so games do
++                   not treat every high-frequency trackpad update as a wheel click. */
++                if (!continuous)
++                {
++                    x *= 6;
++                    y *= 6;
++                }
+ 
+-                if (use_precise_scrolling)
++                if (use_precise_scrolling && !continuous)
+                 {
+                     x_scroll = x;
+                     y_scroll = y;

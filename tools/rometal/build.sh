@@ -6,11 +6,13 @@
 #     build.sh --output PATH   stage somewhere else
 #     build.sh --debug         -O0 -g, unstripped, for gdb and addr2line
 #
-# Three pieces, for three machines, which is most of what can go wrong:
+# Three pieces, for three machines, which is most of what can go wrong — and
+# the last one twice, once per Wine runtime the app can be built with:
 #
 #   .rometal/d3d9.dll                     i686 PE: the D3D9 the client loads
 #   .rometal/wine/i386-windows/rometal.dll  i686 PE, a Wine builtin: the bridge
 #   .rometal/wine/x86_64-unix/rometal.so    x86_64 Mach-O: Metal, under Rosetta
+#   .rometal/wine/aarch64-unix/rometal.so   arm64 Mach-O: the same, for arm64 Wine
 #
 # d3d9.dll records the client's Direct3D 9 into a command stream and hands it
 # to rometal.dll, whose unixlib — rometal.so, found in the x86_64-unix folder
@@ -59,7 +61,7 @@ BUILD="$ROOT/.rometal-build"
 # Only this script's own outputs: the test prefix and benchmark folders live
 # beside them and take a while to recreate.
 rm -rf "$BUILD/pe" "$BUILD/pe-ddraw" "$BUILD/ffp.air" "$BUILD/ffp.metallib" "$BUILD/ffp_metallib.h"
-mkdir -p "$BUILD/pe" "$OUT/wine/i386-windows" "$OUT/wine/x86_64-unix"
+mkdir -p "$BUILD/pe" "$OUT/wine/i386-windows" "$OUT/wine/x86_64-unix" "$OUT/wine/aarch64-unix"
 
 if [[ "$DEBUG" == 1 ]]; then
     OPT=(-O0 -g)
@@ -83,15 +85,21 @@ with open(sys.argv[2], "w") as f:
     f.write("};\n")
 EOF
 
-echo "==> rometal.so (x86_64, Wine's unix side)"
-# x86_64 because Wine's unix side is x86_64 here, running under Rosetta; it
-# resolves Wine's own symbols (macdrv_functions) when Wine loads it, hence
-# dynamic_lookup.
-clang -arch x86_64 -mmacosx-version-min=14.0 "${OPT[@]}" "${WARN[@]}" -fno-objc-arc \
-    -I "$SRC/include" -I "$BUILD" \
-    -dynamiclib -o "$OUT/wine/x86_64-unix/rometal.so" "$SRC/unix/rometal_unix.m" \
-    -framework Metal -framework QuartzCore -framework Foundation \
-    -undefined dynamic_lookup
+# One for each architecture Wine's unix side comes in: x86_64 running under
+# Rosetta, or arm64. They are two files rather than one universal one because
+# Wine looks for each in a folder of its own. It resolves Wine's own symbols
+# (macdrv_functions) when Wine loads it, hence dynamic_lookup.
+build_unixlib() {
+    local arch="$1" folder="$2"
+    echo "==> rometal.so ($arch, Wine's unix side)"
+    clang -arch "$arch" -mmacosx-version-min=14.0 "${OPT[@]}" "${WARN[@]}" -fno-objc-arc \
+        -I "$SRC/include" -I "$BUILD" \
+        -dynamiclib -o "$OUT/wine/$folder/rometal.so" "$SRC/unix/rometal_unix.m" \
+        -framework Metal -framework QuartzCore -framework Foundation \
+        -undefined dynamic_lookup
+}
+build_unixlib x86_64 x86_64-unix
+build_unixlib arm64 aarch64-unix
 
 echo "==> rometal.dll (i686, Wine builtin)"
 i686-w64-mingw32-gcc "${OPT[@]}" "${WARN[@]}" -shared -I "$SRC/include" \

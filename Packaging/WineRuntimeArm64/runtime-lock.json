@@ -1,0 +1,28 @@
+{
+  "schemaVersion": 1,
+  "architecture": "arm64",
+  "runtimeRevision": 1,
+  "minimumMacOS": "27.0",
+  "loaderBundleIdentifier": "com.rosilicon.wine",
+  "wine": {
+    "version": "12.0-rc3",
+    "repository": "https://github.com/WineAndAqua/wine.git",
+    "branch": "wine-12.0-rc3-macos",
+    "commit": "48b3651b45babdd3927a927a645bcbab8476d1bf"
+  },
+  "fex": {
+    "repository": "https://github.com/athei/FEX.git",
+    "commit": "a51beb137fe357bd724a40a4fb5077601fed89fa"
+  },
+  "llvmMingw": {
+    "version": "20261202",
+    "repository": "mstorsjo/llvm-mingw",
+    "assetSha256": "cbf33e0d169989c45f250c01e22f6db85471def1c53474a9b408419de2f2e4fa"
+  },
+  "moltenvk": {
+    "version": "v1.4.2",
+    "repository": "KhronosGroup/MoltenVK",
+    "asset": "MoltenVK-macos-privateapi.tar",
+    "assetSha256": "282099b522f2371a5fc1c2f0956daffb7235ee3bb28a2d0c65d8dc00397b6c1a"
+  }
+}

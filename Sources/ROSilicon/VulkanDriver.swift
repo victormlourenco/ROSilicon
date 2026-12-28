@@ -40,9 +40,10 @@ enum VulkanDriver: String, CaseIterable, Identifiable, Sendable {
         version.majorVersion >= firstKosmicKrispMacOS
     }
 
-    /// Whether this Mac can run KosmicKrisp. Read once: it cannot change
+    /// Whether KosmicKrisp can run here: on this Mac, and with this app's Wine
+    /// — the arm64 runtime carries MoltenVK alone. Read once: it cannot change
     /// under a running launcher.
-    static let isKosmicKrispSupportedHere = supportsKosmicKrisp(
+    static let isKosmicKrispSupportedHere = WineArchitecture.bundled == .x86_64 && supportsKosmicKrisp(
         onMacOS: ProcessInfo.processInfo.operatingSystemVersion)
 
     /// The driver for `version`, honoring `requested` where that Mac can run
@@ -60,7 +61,8 @@ enum VulkanDriver: String, CaseIterable, Identifiable, Sendable {
     /// `wineEnvironment`, which resolves it here, so this is the one place
     /// that has to hold for no Mac to be handed a driver it cannot load.
     var onThisMac: VulkanDriver {
-        Self.chosen(onMacOS: ProcessInfo.processInfo.operatingSystemVersion,
+        guard Self.isKosmicKrispSupportedHere else { return .moltenVK }
+        return Self.chosen(onMacOS: ProcessInfo.processInfo.operatingSystemVersion,
                     requested: Self.override ?? self)
     }
 

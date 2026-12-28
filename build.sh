@@ -14,6 +14,15 @@
 # the .app, and --no-wine to
 # leave the Wine runtime out — quick for working on the UI, but the resulting
 # app cannot install.
+#
+# WINE_RUNTIME may be the arm64 runtime (make runtime-arm64), which this tells
+# from the tree itself: the app then needs macOS 27, carries no x87 hook and no
+# DXVK, and cannot do without ROMetal.
+# CODESIGN_IDENTITY signs the app with that certificate and the hardened
+# runtime instead of ad hoc, for notarizing; it is for the arm64 runtime only.
+# NOTARY_PROFILE, with it, names the notarytool keychain profile the app and the
+# disk image are then notarized with (tools/notarize.sh), which uploads both to
+# Apple. The arm64 disk image is named -macos27, so one release can hold both.
 set -euo pipefail
 
 cd "$(dirname "$0")"
@@ -43,6 +52,25 @@ WINE_RUNTIME="${WINE_RUNTIME:-$PKG/.wine-runtime}"
 if [[ "$COPY_WINE" == 1 && ! -x "$WINE_RUNTIME/bin/wine" ]]; then
     echo "error: no Wine runtime at $WINE_RUNTIME" >&2
     echo "       run 'make restore' to fetch the pinned one, or pass --no-wine" >&2
+    exit 1
+fi
+
+# Which side of ROMetal goes in, and which macOS the app asks for, follow from
+# what the runtime was built for.
+WINE_UNIX="x86_64-unix"
+if [[ "$COPY_WINE" == 1 && -d "$WINE_RUNTIME/lib/wine/aarch64-unix" ]]; then
+    WINE_UNIX="aarch64-unix"
+fi
+CODESIGN_IDENTITY="${CODESIGN_IDENTITY:--}"
+if [[ "$CODESIGN_IDENTITY" != "-" && "$WINE_UNIX" != "aarch64-unix" ]]; then
+    echo "error: CODESIGN_IDENTITY needs the arm64 runtime: the x86_64 one relies on" >&2
+    echo "       DYLD_LIBRARY_PATH, which the hardened runtime drops" >&2
+    exit 1
+fi
+
+NOTARY_PROFILE="${NOTARY_PROFILE:-}"
+if [[ -n "$NOTARY_PROFILE" && "$CODESIGN_IDENTITY" == "-" ]]; then
+    echo "error: NOTARY_PROFILE needs CODESIGN_IDENTITY: Apple notarizes no ad-hoc signature" >&2
     exit 1
 fi
 
@@ -129,6 +157,11 @@ if [[ -f "$ROMETAL/d3d9.dll" ]]; then
 else
     HAVE_ROMETAL=0
 fi
+if [[ "$WINE_UNIX" == "aarch64-unix" && "$HAVE_ROMETAL" == 0 ]]; then
+    echo "error: no ROMetal at $ROMETAL, the only renderer of the arm64 app" >&2
+    echo "       run 'make rometal' to build it" >&2
+    exit 1
+fi
 X87_SIDECAR="$PKG/Resources/x87sidecar/x87sidecar"
 # rosettax87_jit, the x87 hook offered instead of x87sidecar behind ⌥. Its
 # loader reads libRuntimeRosettax87 from its own folder, so the two go in
@@ -137,9 +170,12 @@ ROSETTAX87_JIT="$PKG/Resources/rosettax87_jit"
 # The icon, as Icon Composer saves it. Both icons are built from it: macOS 26
 # reads it compiled, older macOS reads the .icns drawn from the same layer.
 ICON_DOCUMENT="$PKG/$APP_NAME.icon"
-for f in "$DXVK" "$DXVK_KK" "$X87_SIDECAR" "$ROSETTAX87_JIT/runtime_loader" \
-         "$ROSETTAX87_JIT/libRuntimeRosettax87" "$ROSETTAX87_JIT/LICENSE" \
-         "$ICON_DOCUMENT/icon.json"; do
+REQUIRED=("$ICON_DOCUMENT/icon.json")
+if [[ "$WINE_UNIX" == "x86_64-unix" ]]; then
+    REQUIRED+=("$DXVK" "$DXVK_KK" "$X87_SIDECAR" "$ROSETTAX87_JIT/runtime_loader"
+               "$ROSETTAX87_JIT/libRuntimeRosettax87" "$ROSETTAX87_JIT/LICENSE")
+fi
+for f in "${REQUIRED[@]}"; do
     [[ -f "$f" ]] || { echo "error: $f not found" >&2; exit 1; }
 done
 
@@ -147,11 +183,13 @@ echo "==> assembling $APP_NAME.app"
 rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 cp "$BIN" "$APP/Contents/MacOS/$EXECUTABLE"
-cp "$DXVK" "$APP/Contents/Resources/d3d9.dll"
-echo "    d3d9.dll ($DXVK_ORIGIN): $DXVK"
-mkdir -p "$APP/Contents/Resources/kosmickrisp"
-cp "$DXVK_KK" "$APP/Contents/Resources/kosmickrisp/d3d9.dll"
-echo "    kosmickrisp/d3d9.dll ($DXVK_KK_ORIGIN): $DXVK_KK"
+if [[ "$WINE_UNIX" == "x86_64-unix" ]]; then
+    cp "$DXVK" "$APP/Contents/Resources/d3d9.dll"
+    echo "    d3d9.dll ($DXVK_ORIGIN): $DXVK"
+    mkdir -p "$APP/Contents/Resources/kosmickrisp"
+    cp "$DXVK_KK" "$APP/Contents/Resources/kosmickrisp/d3d9.dll"
+    echo "    kosmickrisp/d3d9.dll ($DXVK_KK_ORIGIN): $DXVK_KK"
+fi
 if [[ "$HAVE_ROMETAL" == 1 ]]; then
     mkdir -p "$APP/Contents/Resources/rometal"
     ditto "$ROMETAL/d3d9.dll" "$APP/Contents/Resources/rometal/d3d9.dll"
@@ -162,14 +200,17 @@ if [[ "$HAVE_ROMETAL" == 1 ]]; then
     echo "    rometal/ddraw.dll: $ROMETAL/ddraw.dll"
 fi
 cp "$STEAM_STUB_EXE" "$APP/Contents/Resources/steam_stub.exe"
-install -m 0755 "$X87_SIDECAR" "$APP/Contents/Resources/x87sidecar"
-# Copied, not re-signed: the loader's own ad-hoc signature carries the debugger
-# entitlement task_for_pid needs, and the signature below seals it as a
-# resource without touching it.
-mkdir -p "$APP/Contents/Resources/rosettax87_jit"
-install -m 0755 "$ROSETTAX87_JIT/runtime_loader" "$ROSETTAX87_JIT/libRuntimeRosettax87" \
-    "$APP/Contents/Resources/rosettax87_jit/"
-cp "$ROSETTAX87_JIT/LICENSE" "$APP/Contents/Resources/rosettax87_jit/LICENSE"
+# Both hooks patch Rosetta, which the arm64 runtime does not run under.
+if [[ "$WINE_UNIX" == "x86_64-unix" ]]; then
+    install -m 0755 "$X87_SIDECAR" "$APP/Contents/Resources/x87sidecar"
+    # Copied, not re-signed: the loader's own ad-hoc signature carries the debugger
+    # entitlement task_for_pid needs, and the signature below seals it as a
+    # resource without touching it.
+    mkdir -p "$APP/Contents/Resources/rosettax87_jit"
+    install -m 0755 "$ROSETTAX87_JIT/runtime_loader" "$ROSETTAX87_JIT/libRuntimeRosettax87" \
+        "$APP/Contents/Resources/rosettax87_jit/"
+    cp "$ROSETTAX87_JIT/LICENSE" "$APP/Contents/Resources/rosettax87_jit/LICENSE"
+fi
 # The GPL travels with the binary: whoever gets the app gets the license.
 cp "$PKG/LICENSE" "$APP/Contents/Resources/LICENSE"
 printf 'APPL????' > "$APP/Contents/PkgInfo"
@@ -195,13 +236,22 @@ if [[ "$COPY_WINE" == 1 ]]; then
     # replaced.
     if [[ "$HAVE_ROMETAL" == 1 ]]; then
         echo "==> overlaying the ROMetal bridge onto the bundled Wine"
-        ditto "$ROMETAL/wine" "$APP/Contents/Resources/Wine/lib/wine"
-        echo "    lib/wine/i386-windows/rometal.dll, lib/wine/x86_64-unix/rometal.so"
+        for piece in i386-windows/rometal.dll "$WINE_UNIX/rometal.so"; do
+            ditto "$ROMETAL/wine/$piece" "$APP/Contents/Resources/Wine/lib/wine/$piece"
+            echo "    lib/wine/$piece"
+        done
     fi
 elif [[ "$HAVE_ROMETAL" == 1 ]]; then
     echo "==> skipping the Wine runtime (--no-wine); ROMetal has no bridge to load"
 else
     echo "==> skipping the Wine runtime (--no-wine)"
+fi
+
+# The arm64 loader needs macOS 27; the launcher itself is happy with less.
+APP_MIN_MACOS="$MIN_MACOS"
+if [[ "$WINE_UNIX" == "aarch64-unix" ]]; then
+    APP_MIN_MACOS="$(plutil -extract minimumMacOS raw -o - \
+        "$WINE_RUNTIME/share/wowsilicon/runtime-lock.json")"
 fi
 
 # One .lproj per language; macOS picks the reader's and falls back to English.
@@ -226,7 +276,7 @@ cat > "$APP/Contents/Info.plist" <<PLIST
     <key>CFBundlePackageType</key>       <string>APPL</string>
     <key>CFBundleShortVersionString</key><string>$VERSION</string>
     <key>CFBundleVersion</key>           <string>$VERSION</string>
-    <key>LSMinimumSystemVersion</key>    <string>14.0</string>
+    <key>LSMinimumSystemVersion</key>    <string>$APP_MIN_MACOS</string>
     <key>CFBundleDevelopmentRegion</key>  <string>en</string>
     <key>CFBundleLocalizations</key>
     <array>
@@ -271,10 +321,29 @@ else
     echo "==> no actool; skipping the Liquid Glass icon"
 fi
 
-# Ad-hoc signature: enough for Gatekeeper to run it locally, and it must not
-# use the hardened runtime — the launcher passes DYLD_LIBRARY_PATH down to Wine.
-echo "==> signing (ad-hoc)"
-codesign --force --sign - "$APP"
+if [[ "$CODESIGN_IDENTITY" == "-" ]]; then
+    # Ad-hoc signature: enough for Gatekeeper to run it locally, and it must not
+    # use the hardened runtime — the launcher passes DYLD_LIBRARY_PATH down to
+    # the x86_64 Wine.
+    echo "==> signing (ad-hoc)"
+    codesign --force --sign - "$APP"
+else
+    # The runtime was signed by tools/wine-runtime-arm64/sign.sh, wine.app with
+    # its profile included, and is only sealed here. ROMetal's unixlib joined it
+    # since, so it is signed on its own.
+    echo "==> signing as $CODESIGN_IDENTITY"
+    if [[ "$HAVE_ROMETAL" == 1 ]]; then
+        codesign --force --options runtime --timestamp --sign "$CODESIGN_IDENTITY" \
+            "$APP/Contents/Resources/Wine/lib/wine/$WINE_UNIX/rometal.so"
+    fi
+    codesign --force --options runtime --timestamp --sign "$CODESIGN_IDENTITY" "$APP"
+fi
+
+# Before the disk image is packed, so the copy dragged out of it carries its
+# own ticket.
+if [[ -n "$NOTARY_PROFILE" ]]; then
+    tools/notarize.sh --keychain-profile "$NOTARY_PROFILE" "$APP"
+fi
 
 # The Finder caches icons per bundle path; touching the app nudges it.
 touch "$APP"
@@ -283,7 +352,9 @@ echo
 echo "Built $APP"
 
 if [[ "$MAKE_DMG" == 1 ]]; then
-    DMG="${APP_OUT:-$PKG}/$APP_NAME-$VERSION.dmg"
+    DMG_SUFFIX=""
+    [[ "$WINE_UNIX" == "x86_64-unix" ]] || DMG_SUFFIX="-macos${APP_MIN_MACOS%%.*}"
+    DMG="${APP_OUT:-$PKG}/$APP_NAME-$VERSION$DMG_SUFFIX.dmg"
     echo "==> packing $(basename "$DMG")"
 
     STAGE="$(mktemp -d)"
@@ -303,10 +374,14 @@ if [[ "$MAKE_DMG" == 1 ]]; then
     ditto "$APP" "$STAGE/$APP_NAME.app"
     ln -s /Applications "$STAGE/Applications"
 
-    # Room for the Finder to write its .DS_Store into the image.
-    SIZE_MB=$(( $(du -sm "$STAGE" | cut -f1) + 32 ))
+    # Room for the Finder to write its .DS_Store into the image, and for what
+    # HFS+ needs on top of what du counts here, which grows with the app. The
+    # image is compressed below, so the spare room costs nothing.
+    STAGE_MB="$(du -sm "$STAGE" | cut -f1)"
+    SIZE_MB=$(( STAGE_MB + STAGE_MB / 5 + 32 ))
     hdiutil create -quiet -srcfolder "$STAGE" -volname "$APP_NAME" -fs HFS+ \
-        -format UDRW -size "${SIZE_MB}m" -ov "$RW_DMG"
+        -format UDRW -size "${SIZE_MB}m" -ov "$RW_DMG" \
+        || { echo "error: could not make a ${SIZE_MB} MB disk image" >&2; exit 1; }
 
     # Mounted wherever hdiutil puts it: a stale ROSilicon volume from an
     # earlier run would otherwise be detached out from under someone.
@@ -352,5 +427,11 @@ APPLESCRIPT
 
     rm -f "$DMG"
     hdiutil convert "$RW_DMG" -quiet -format UDZO -imagekey zlib-level=9 -o "$DMG"
+    if [[ "$CODESIGN_IDENTITY" != "-" ]]; then
+        codesign --force --timestamp --sign "$CODESIGN_IDENTITY" "$DMG"
+    fi
+    if [[ -n "$NOTARY_PROFILE" ]]; then
+        tools/notarize.sh --keychain-profile "$NOTARY_PROFILE" "$DMG"
+    fi
     echo "Built $DMG"
 fi

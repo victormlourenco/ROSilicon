@@ -25,7 +25,7 @@ enum D3D9Backend: String, CaseIterable, Identifiable, Sendable {
     /// and is what an app without ROMetal runs (see `asShipped`).
     static let `default` = D3D9Backend.rometal
 
-    /// What runs when ROMetal cannot: DXVK, which every build ships.
+    /// What runs when ROMetal cannot: DXVK, which every x86_64 build ships.
     static let fallback = D3D9Backend.dxvk
 
     /// Names a backend outright, ahead of the menu's choice, for comparing
@@ -58,9 +58,18 @@ enum D3D9Backend: String, CaseIterable, Identifiable, Sendable {
     /// Every run resolves the backend here, so this is the one place that has
     /// to hold for no client to be handed a `d3d9.dll` that is not there.
     var asShipped: D3D9Backend {
-        let requested = Self.override ?? self
+        Self.resolve(Self.override ?? self, for: .bundled, rometalBundled: Self.isROMetalBundled)
+    }
+
+    /// `asShipped`, pure, so a test can ask about an app it is not running in.
+    /// With the arm64 Wine the answer is ROMetal whatever was asked for: there
+    /// is no DXVK in that app, so one built without ROMetal has to fail naming
+    /// the file it lacks rather than fall back.
+    static func resolve(_ requested: D3D9Backend, for architecture: WineArchitecture,
+                        rometalBundled: Bool) -> D3D9Backend {
+        guard architecture.backends.contains(.dxvk) else { return .rometal }
         guard requested == .rometal else { return requested }
-        return Self.isROMetalBundled ? .rometal : .fallback
+        return rometalBundled ? .rometal : .fallback
     }
 
     var id: String { rawValue }

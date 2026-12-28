@@ -27,6 +27,7 @@ WINE_RUNTIME ?= $(CURDIR)/.wine-runtime
 STEAM_STUB   ?= $(CURDIR)/.steam-stub
 D9VK         ?= $(CURDIR)/.d9vk
 KOSMICKRISP  ?= $(CURDIR)/.kosmickrisp
+WINE_RUNTIME_ARM64 ?= $(CURDIR)/.wine-runtime-arm64
 ROMETAL      ?= $(CURDIR)/.rometal
 
 STEAM_STUB_EXE := $(STEAM_STUB)/steam_stub.exe
@@ -55,7 +56,7 @@ export APP_OUT WINE_RUNTIME STEAM_STUB D9VK ROMETAL
 .DEFAULT_GOAL := app
 .PHONY: all app app-no-wine dmg run test clean help validate_wine_runtime \
         validate_steam_stub update-mtld3d update-x87sidecar update-moltenvk restore runtime \
-        release-runtime hot-pages-test bundle steam-stub steam-stub-toolchain \
+        release-runtime runtime-arm64 app-arm64 sign-runtime-arm64 validate-runtime-arm64 bundle-arm64 hot-pages-test bundle steam-stub steam-stub-toolchain \
         validate_d9vk dxvk dxvk-toolchain d9vk d9vk-toolchain \
         kosmickrisp kosmickrisp-toolchain rometal rometal-test rometal-bench validate_rometal
 
@@ -110,7 +111,7 @@ test:
 # does `make d9vk`. Only this folder's copies go: a WINE_RUNTIME, STEAM_STUB or
 # D9VK pointed elsewhere is left alone.
 clean:
-	rm -rf .build .wine-runtime .steam-stub .d9vk .kosmickrisp .rometal .rometal-build "$(OUT)/$(APP_NAME).app" "$(OUT)"/$(APP_NAME)-*.dmg
+	rm -rf .build .wine-runtime .wine-runtime-arm64 .steam-stub .d9vk .kosmickrisp .rometal .rometal-build "$(OUT)/$(APP_NAME).app" "$(OUT)"/$(APP_NAME)-*.dmg
 
 help:
 	@echo "The main ones"
@@ -134,6 +135,10 @@ help:
 	@echo "  make release-runtime  publish .wine-runtime as a GitHub release"
 	@echo "  make update-moltenvk  move the MoltenVK pin to the latest release"
 	@echo "  make steam-stub  build the Steam stub into .steam-stub"
+	@echo "  make runtime-arm64  build the native arm64 Wine into .wine-runtime-arm64"
+	@echo "  make sign-runtime-arm64 PROFILE=<file>  sign it, which it needs to run"
+	@echo "  make app-arm64   build the .app with it (docs/wine-arm64.md)"
+	@echo "  make bundle-arm64  sign and notarize it, and pack its .dmg"
 	@echo "  make hot-pages-test  try Wine's Rosetta patch on this Mac"
 	@echo "  make rometal-test  run ROMetal's pixel tests (D3D9 and DX7) under the Wine runtime"
 	@echo "  make rometal-bench time ROMetal against DXVK on a Ragnarok-shaped load"
@@ -150,6 +155,32 @@ help:
 validate_wine_runtime:
 	@test -d "$(WINE_RUNTIME)" || (echo "Wine runtime not found at $(WINE_RUNTIME)" >&2; exit 1)
 	@tools/wine-runtime/validate.sh --runtime "$(WINE_RUNTIME)"
+
+# The native arm64 runtime, beside the x86_64 one rather than over it; see
+# docs/wine-arm64.md. PROFILE names the provisioning profile the loader is
+# signed with; without it the tree is built but macOS will not run it.
+runtime-arm64:
+	@tools/wine-runtime-arm64/build-runtime.sh --output "$(WINE_RUNTIME_ARM64)" $(if $(PROFILE),--profile "$(PROFILE)",)
+
+sign-runtime-arm64:
+	@tools/wine-runtime-arm64/sign.sh --runtime "$(WINE_RUNTIME_ARM64)" $(if $(PROFILE),--profile "$(PROFILE)",)
+
+validate-runtime-arm64:
+	@tools/wine-runtime-arm64/validate.sh --runtime "$(WINE_RUNTIME_ARM64)"
+
+app-arm64: validate-runtime-arm64 rometal $(STEAM_STUB_EXE)
+	WINE_RUNTIME="$(WINE_RUNTIME_ARM64)" ./build.sh --no-dmg
+
+# The arm64 app and disk image to hand to someone else: signed with the Developer
+# ID in the keychain and notarized with the credentials NOTARY_PROFILE names,
+# which uploads both to Apple. NOTARY_PROFILE= leaves notarizing out. The
+# certificate goes by its SHA-1: codesign misreads a name with an accent in it.
+NOTARY_PROFILE ?= ROSilicon
+bundle-arm64: validate-runtime-arm64 $(STEAM_STUB_EXE) validate_steam_stub rometal validate_rometal
+	@identity="$${CODESIGN_IDENTITY:-$$(security find-identity -v -p codesigning \
+	    | awk '/"Developer ID Application: / {print $$2; exit}')}"; \
+	test -n "$$identity" || { echo "error: no Developer ID Application certificate in the keychain" >&2; exit 1; }; \
+	WINE_RUNTIME="$(WINE_RUNTIME_ARM64)" CODESIGN_IDENTITY="$$identity" NOTARY_PROFILE="$(NOTARY_PROFILE)" ./build.sh
 
 update-mtld3d:
 	@tools/wine-runtime/update-mtld3d.sh $(if $(TAG),--tag $(TAG),)

@@ -51,7 +51,7 @@ struct D3D9BackendTests {
     /// client included, which no launcher environment variable reaches.
     @Test func theStagedPiecesAreWhereBuildShPutsThem() {
         #expect(Paths.rometalDLL.path.hasSuffix("/rometal/d3d9.dll"))
-        #expect(Paths.rometalUnixlib.path.hasSuffix("/Wine/lib/wine/x86_64-unix/rometal.so"))
+        #expect(Paths.rometalUnixlib.path.hasSuffix("/Wine/lib/wine/\(WineArchitecture.bundled.unixFolder)/rometal.so"))
         #expect(Paths.rometalUnixlib.path.hasPrefix(Paths.bundledWineRoot.path))
         #expect(Paths.rometalBridgeDLL.path.hasSuffix("/Wine/lib/wine/i386-windows/rometal.dll"))
     }
