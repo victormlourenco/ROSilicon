@@ -5,6 +5,9 @@ enum LogPanelLayout {
     /// header returned when it stopped reserving the title bar's empty band.
     static let collapsedMinimumHeight: CGFloat = 432
 
+    /// What the window opens at, the log being shut: as small as it goes.
+    static let openingSize = CGSize(width: 640, height: collapsedMinimumHeight)
+
     /// The log well's 180 points plus its five points of bottom padding.
     static let addedHeight: CGFloat = 185
 
@@ -32,9 +35,11 @@ struct ContentView: View {
     @State private var editor: Editor?
     @State private var newProfileName = ""
     @State private var newProfileError: String?
-    @State private var contentSize = CGSize(
-        width: 640, height: LogPanelLayout.collapsedMinimumHeight)
-    @State private var transitionSize: CGSize?
+    @State private var contentSize = LogPanelLayout.openingSize
+    /// Starts out set, so the window opens at its smallest: macOS brings back
+    /// the last session's frame, which may have had the log open, while the log
+    /// itself always starts shut. Released once the window is up.
+    @State private var transitionSize: CGSize? = LogPanelLayout.openingSize
 
     /// The sheets: the text settings behind ⌥, each of the same shape, the
     /// name of a new profile, and ROMetal's settings.
@@ -126,6 +131,10 @@ struct ContentView: View {
         .onAppear {
             model.refresh()
             modifiers.watch()
+        }
+        .task {
+            try? await Task.sleep(for: .milliseconds(100))
+            transitionSize = nil
         }
     }
 
