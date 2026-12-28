@@ -8,6 +8,7 @@ makeicon.swift           draws the .icns from ROSilicon.icon
 Makefile                 names the builds; build.sh does the work
 Packaging/WineRuntimeArm64/  the runtime lock, and the Wine patches
 tools/wine-runtime-arm64/  build, assemble, sign and validate the runtime
+profile/                 the provisioning profile the runtime is signed with (gitignored)
 tools/notarize.sh        has Apple notarize the app and its disk image
 tools/steam-stub/        the Steam stub's source, and the scripts around it
 tools/rometal/           build, validate, test and benchmark ROMetal

@@ -9,8 +9,8 @@
 /ROSilicon.app/
 /ROSilicon-*.dmg
 
-# The Wine tree the app ships (make runtime), and the provisioning profiles its
-# loader is signed with
+# The Wine tree the app ships (make runtime), and the provisioning profile its
+# loader is signed with, which goes in profile/
 /.wine-runtime-arm64/
 *.provisionprofile
 

@@ -27,8 +27,8 @@ Certificates, Identifiers & Profiles:
    [runtime-lock.json](../Packaging/WineRuntimeArm64/runtime-lock.json) and the
    patch that names the loader; if it is taken, change it in both.
 3. **Profile**: create a *Developer ID* provisioning profile for that App ID and
-   that certificate, and download it. Keep it out of the repository; `.gitignore`
-   covers `*.provisionprofile`.
+   that certificate, download it and put it in `profile/`, where `make` looks for
+   it. It stays out of the repository: `.gitignore` covers `*.provisionprofile`.
 
 `sign.sh` checks each of these and says which one is wrong.
 
@@ -41,13 +41,13 @@ brew install bison cmake ninja pkg-config freetype gnutls jq
 ```
 
 ```sh
-make runtime PROFILE=~/path/to/ROSilicon_Wine.provisionprofile
+make runtime
 make
 ```
 
 The first builds, signs and checks `.wine-runtime-arm64`; the second an app with
-it. Without `PROFILE` the tree is built but does not run, and
-`make sign-runtime PROFILE=…` signs it later. The steps are separate
+it. Without a profile in `profile/` the tree is built but does not run, and
+`make sign-runtime` signs it later. `PROFILE=<file>` names one kept elsewhere. The steps are separate
 scripts in `tools/wine-runtime-arm64`: `build-fex.sh`, `build-wine.sh`,
 `assemble.sh`, `sign.sh` and `validate.sh`. The compiler for the Windows side is
 [llvm-mingw](https://github.com/mstorsjo/llvm-mingw), downloaded and checked

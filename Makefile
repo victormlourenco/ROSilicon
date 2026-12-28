@@ -80,7 +80,9 @@ test:
 
 # Builds it from source into WINE_RUNTIME, which must not exist yet; see
 # docs/wine-runtime.md. PROFILE names the provisioning profile the loader is
-# signed with; without it the tree is built but macOS will not run it.
+# signed with, the one in profile/ unless told otherwise; without any the tree
+# is built but macOS will not run it.
+PROFILE ?= $(or $(ROSILICON_WINE_PROFILE),$(firstword $(wildcard $(CURDIR)/profile/*.provisionprofile)))
 runtime:
 	@tools/wine-runtime-arm64/build-runtime.sh --output "$(WINE_RUNTIME)" $(if $(PROFILE),--profile "$(PROFILE)",)
 
@@ -90,6 +92,7 @@ $(WINE_RUNTIME)/bin/wine:
 	@$(MAKE) --no-print-directory runtime
 
 sign-runtime:
+	@test -n "$(PROFILE)" || { echo "error: no .provisionprofile in profile/; put one there or pass PROFILE=<file>" >&2; exit 1; }
 	@tools/wine-runtime-arm64/sign.sh --runtime "$(WINE_RUNTIME)" $(if $(PROFILE),--profile "$(PROFILE)",)
 
 validate_wine_runtime:
@@ -148,7 +151,7 @@ help:
 	@echo "The main ones"
 	@echo "  make             build $(APP_NAME).app — the fast one"
 	@echo "  make run         build the .app and open it"
-	@echo "  make runtime PROFILE=<file>  build and sign the Wine runtime"
+	@echo "  make runtime     build the Wine runtime, and sign it with the profile in profile/"
 	@echo "  make bundle      check everything, sign and notarize it, pack the .dmg"
 	@echo "  make all         the runtime when there is none, then bundle"
 	@echo "  make clean       remove the build products"
@@ -157,7 +160,7 @@ help:
 	@echo "  make app-no-wine build without the Wine runtime — UI work only"
 	@echo "  make dmg         build the .app and the .dmg, signed for this Mac only"
 	@echo "  make test        run the test suite"
-	@echo "  make sign-runtime PROFILE=<file>  sign a runtime built without one"
+	@echo "  make sign-runtime  sign the runtime again, or one built without a profile"
 	@echo "  make rometal     build ROMetal (Renderer/, see Renderer/Makefile)"
 	@echo "  make rometal-test  run its pixel tests (D3D9 and DX7) under the Wine runtime"
 	@echo "  make rometal-bench time it on a Ragnarok-shaped load"
@@ -168,4 +171,5 @@ help:
 	@echo "WINE_RUNTIME=<dir> uses a Wine tree other than .wine-runtime-arm64."
 	@echo "STEAM_STUB=<dir>   ships a Steam stub other than .steam-stub's."
 	@echo "ROMETAL=<dir>      ships a ROMetal other than .rometal's."
+	@echo "PROFILE=<file>     signs the runtime with a profile other than profile/'s."
 	@echo "FILTER=<name>      runs only the matching tests."

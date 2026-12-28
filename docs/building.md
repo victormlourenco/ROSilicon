@@ -5,7 +5,8 @@ only need the disk image from the [releases page](https://github.com/victormlour
 — see the [README](../README.md).
 
 ```sh
-make runtime PROFILE=<file>  # -> .wine-runtime-arm64, built and signed (once)
+make runtime        # -> .wine-runtime-arm64, built and signed with the
+                    #    profile in profile/ (once)
 make steam-stub     # -> .steam-stub, the cross-compiled Steam stub (once)
 make rometal        # -> .rometal, the renderer
 make                # -> ROSilicon.app in this folder
