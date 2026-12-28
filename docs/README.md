@@ -27,6 +27,8 @@ on the launcher: how it is built, what it ships, and why each piece is there.
 
 - [The Wine runtime](wine-runtime.md) — how the bundled Wine is built, pinned
   and released, including the wintrust patch the client needs.
+- [The arm64 Wine runtime](wine-arm64.md) — the experimental native one: what
+  Apple has to grant for it, how it is built and signed, and what is still open.
 - [DXVK](dxvk.md) — Direct3D 9 on Metal, the pinned branch and our patches.
 - [ROMetal](../Renderer/README.md) — the default renderer, written for the
   client: its Direct3D 9 and DirectX 7 straight onto Metal.

@@ -33,27 +33,31 @@ struct Status: Sendable {
         //    It gates installing, not playing: the check reads paths Apple owns
         //    and could move, and a wrong answer must not be able to lock
         //    someone out of a game that is already installed and working.
-        let rosetta = Rosetta.state
-        let rosettaDetail: String = switch rosetta {
-        case .ready: Strings.rosettaInstalled
-        case .missing: Strings.notInstalled
-        case .notAppleSilicon: Strings.rosettaNeedsAppleSilicon
+        //    The arm64 Wine has no use for it, so there is no line for it.
+        if WineArchitecture.bundled.usesRosetta {
+            let rosetta = Rosetta.state
+            let rosettaDetail: String = switch rosetta {
+            case .ready: Strings.rosettaInstalled
+            case .missing: Strings.notInstalled
+            case .notAppleSilicon: Strings.rosettaNeedsAppleSilicon
+            }
+            let rosettaState: State = switch rosetta {
+            case .ready: .ok
+            case .missing: .missing
+            case .notAppleSilicon: .warning
+            }
+            status.items.append(Item(
+                id: "rosetta", title: Strings.itemRosetta,
+                detail: rosettaDetail, state: rosettaState))
         }
-        let rosettaState: State = switch rosetta {
-        case .ready: .ok
-        case .missing: .missing
-        case .notAppleSilicon: .warning
-        }
-        status.items.append(Item(
-            id: "rosetta", title: Strings.itemRosetta,
-            detail: rosettaDetail, state: rosettaState))
 
         // 1. The Wine runtime, which rides inside the app together with
         //    x87sidecar: there is nothing to install, only to check. It is
         //    missing only from a build assembled without one.
         let version = Paths.bundledWineVersion
         let wineUsable = fm.isExecutableFile(atPath: paths.wine.path)
-        if let version, wineUsable, Paths.x87Sidecar != nil {
+        let hookReady = !WineArchitecture.bundled.usesRosetta || Paths.x87Sidecar != nil
+        if let version, wineUsable, hookReady {
             status.wineReady = true
             status.items.append(Item(
                 id: "wine", title: Strings.itemWine,

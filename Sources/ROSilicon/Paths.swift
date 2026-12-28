@@ -157,7 +157,8 @@ struct Paths: Sendable {
     }
 
     static var rometalUnixlib: URL {
-        bundledWineRoot.appending(path: "lib/wine/x86_64-unix/rometal.so")
+        bundledWineRoot.appending(
+            path: "lib/wine/\(WineArchitecture.bundled.unixFolder)/rometal.so")
     }
 
     /// The `d3d9.dll` a run links into the prefix: ROMetal's when the menu
@@ -196,10 +197,19 @@ struct Paths: Sendable {
         return loader
     }
 
+    static func bundledToolNames(for architecture: WineArchitecture) -> [String] {
+        switch architecture {
+        case .x86_64: ["d3d9.dll", "steam_stub.exe", "x87sidecar"]
+        case .arm64: ["rometal/d3d9.dll", "steam_stub.exe"]
+        }
+    }
+
     /// Everything the app must carry for an install to be possible. Throws
     /// naming the first one missing, which means a build that left it out.
     static func verifyBundledTools() throws {
-        for name in ["d3d9.dll", "steam_stub.exe", "x87sidecar"] {
+        // The hook patches Rosetta, so an app with the arm64 Wine has none.
+        // That app has no DXVK either, only ROMetal.
+        for name in bundledToolNames(for: .bundled) {
             let url = bundledTools.appending(path: name)
             guard FileManager.default.fileExists(atPath: url.path) else {
                 throw BundledToolsError.missing(name, bundledTools)
@@ -209,11 +219,14 @@ struct Paths: Sendable {
 
     var downloads: URL { root.appending(path: "downloads") }
 
+    /// The lock the build embeds in the runtime, relative to its root.
+    static let runtimeLock = "share/wowsilicon/runtime-lock.json"
+
     /// How the bundled runtime names itself, e.g. "11.13 (r16)", read from the
     /// lock the build embeds in the tree. nil when the app was built without a
     /// runtime, or the lock cannot be read.
     static var bundledWineVersion: String? {
-        let lock = bundledWineRoot.appending(path: "share/wowsilicon/runtime-lock.json")
+        let lock = bundledWineRoot.appending(path: runtimeLock)
         guard let data = try? Data(contentsOf: lock),
               let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
               let wine = (json["wine"] as? [String: Any])?["version"] as? String
@@ -248,6 +261,7 @@ struct Paths: Sendable {
         let chosen = x87.onThisMac
         for key in X87Backend.environmentKeys { env[key] = nil }
         if let key = chosen.environmentKey, let hook = chosen.executable { env[key] = hook.path }
+        WineArchitecture.bundled.configureEmulator(&env)
         // Wine's Vulkan is the Khronos loader, and this is the one driver it
         // loads — here, so wineboot and winecfg see the same GPU the game does.
         // `onThisMac` for the same reason the hook's is: a preference carried
@@ -269,15 +283,20 @@ struct Paths: Sendable {
     }
 
     /// Where the launcher installs, by default
-    /// ~/Library/Application Support/ROSilicon. `RO_ROOT` overrides it.
+    /// ~/Library/Application Support/ROSilicon, or ROSilicon-arm64 with the
+    /// arm64 Wine. `RO_ROOT` overrides it.
     static var installRoot: URL {
         if let override = ProcessInfo.processInfo.environment["RO_ROOT"] {
             return URL(filePath: override).standardizedFileURL
         }
+        return defaultInstallRoot(for: .bundled)
+    }
+
+    static func defaultInstallRoot(for architecture: WineArchitecture) -> URL {
         let base = FileManager.default.urls(
             for: .applicationSupportDirectory, in: .userDomainMask).first
             ?? URL(filePath: NSHomeDirectory()).appending(path: "Library/Application Support")
-        return base.appending(path: "ROSilicon")
+        return base.appending(path: architecture.installFolder)
     }
 
     static func locateRoot(profile: Profile = .default) -> Paths {

@@ -3,13 +3,14 @@ set -euo pipefail
 
 usage() {
   cat >&2 <<'EOF'
-Usage: prepare-moltenvk.sh --archive PATH --work PATH --output PATH
+Usage: prepare-moltenvk.sh --archive PATH --work PATH --output PATH [--arch ARCH]
 
 Turns a Khronos MoltenVK macOS release tarball into the dylib the runtime
-ships: the x86_64 slice of the universal macOS dylib, named
+ships: one slice of the universal macOS dylib, x86_64 unless --arch says
+arm64 for the arm64 runtime, named
 @loader_path/libMoltenVK.dylib and signed ad hoc under a fixed identifier.
 
-Everything below the launcher is x86_64, and Rosetta 2 loads nothing unsigned;
+macOS loads nothing unsigned on Apple Silicon, under Rosetta 2 or not;
 thinning and renaming both invalidate the signature the release carries, so it
 is replaced rather than kept. The fixed identifier keeps the result the same
 whatever the file is called on the way through, so its checksum can be pinned.
@@ -20,6 +21,7 @@ EOF
 archive=""
 work=""
 output=""
+arch="x86_64"
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
@@ -36,6 +38,11 @@ while [[ $# -gt 0 ]]; do
     --output)
       [[ $# -ge 2 ]] || usage
       output="$2"
+      shift 2
+      ;;
+    --arch)
+      [[ $# -ge 2 ]] || usage
+      arch="$2"
       shift 2
       ;;
     *)
@@ -61,13 +68,13 @@ tar -xf "$archive" -C "$work" "$member" || {
 }
 
 universal="$work/$member"
-lipo -info "$universal" | grep -q 'x86_64' || {
-  echo "The MoltenVK release dylib has no x86_64 slice: $universal" >&2
+lipo -info "$universal" | grep -qw "$arch" || {
+  echo "The MoltenVK release dylib has no $arch slice: $universal" >&2
   exit 1
 }
 
 mkdir -p "$(dirname "$output")"
-lipo -thin x86_64 "$universal" -output "$output"
+lipo -thin "$arch" "$universal" -output "$output"
 # Quiet: install_name_tool warns that it is invalidating the signature, which
 # is the point — codesign puts a fresh one on straight after.
 install_name_tool -id @loader_path/libMoltenVK.dylib "$output" 2>/dev/null

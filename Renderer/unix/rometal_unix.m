@@ -7,8 +7,9 @@
  * completion handlers are the only other thread, and all they touch is the
  * completed-serial counter.
  *
- * Built x86_64 like the rest of Wine's unix side, so this too runs under
- * Rosetta. That is why the protocol is shaped the way it is: one call per
+ * Built once per Wine runtime: x86_64, running under Rosetta like the rest of
+ * that Wine's unix side, and arm64 for the native one. Rosetta is why the
+ * protocol is shaped the way it is: one call per
  * frame rather than per D3D9 call, and no per-draw work here beyond the Metal
  * calls themselves.
  *

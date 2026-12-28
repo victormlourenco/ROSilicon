@@ -140,6 +140,7 @@
 "step.creating_prefix" = "Criando o prefixo do Wine";
 "step.checking_download" = "Verificando o download do cliente";
 "step.downloading_client" = "Baixando o cliente do jogo";
+"step.copying_client" = "Copiando o cliente do jogo";
 "step.verifying" = "Conferindo o download";
 "step.extracting" = "Extraindo o cliente do jogo";
 "step.extracting_count" = "Extraindo — %d arquivos";
@@ -163,6 +164,7 @@
 "log.client_installed" = "Cliente já instalado em %@";
 "log.querying" = "Consultando %@";
 "log.downloading_client" = "Baixando o cliente (%@) — isso pode demorar";
+"log.copying_client" = "Copiando o cliente já instalado em %@";
 "log.verifying" = "Conferindo a integridade (md5)";
 "log.md5_ok" = "md5 ok";
 "log.extracting_to" = "Extraindo para %@";
@@ -183,6 +185,7 @@
 "log.vulkan_driver" = "Driver Vulkan: %@.";
 "log.rosettax87_jit" = "O código x87 roda com o rosettax87_jit — o macOS pede sua senha para deixá-lo se conectar ao jogo.";
 "log.x87_disabled" = "Sem tradução x87 acelerada: o código x87 do cliente roda no Rosetta padrão, mais lento.";
+"log.native_wine" = "Wine arm64 nativo: o código x86 do cliente roda no FEX, sem Rosetta 2.";
 "log.x87_needs_macos" = "A tradução x87 acelerada precisa do macOS %d ou posterior: o código x87 do cliente roda no Rosetta padrão, mais lentamente.";
 "log.command_shortcuts_on" = "Atalhos do jogo com Command ativados: menu Editar do Mac desativado para Ragexe.exe.";
 "log.command_shortcuts_off" = "Atalhos do jogo com Command desativados: comandos de edição do Mac restaurados para Ragexe.exe.";

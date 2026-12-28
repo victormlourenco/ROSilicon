@@ -177,6 +177,8 @@ struct GameRunner: Sendable {
         switch hook {
         case .sidecar: break
         case .rosettaX87JIT: await reporter.log(Strings.logRosettaX87JIT)
+        case .disabled where !WineArchitecture.bundled.usesRosetta:
+            await reporter.log(Strings.logNativeWine)
         case .disabled:
             // Told apart, because one of the two is a choice and the other is
             // the Mac: someone who picked a hook and got none deserves to be

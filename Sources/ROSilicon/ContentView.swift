@@ -211,8 +211,9 @@ struct ContentView: View {
                 Toggle(Strings.menuMetalHUD, isOn: $model.metalHUD)
                 // Shown only in an app that was actually built with ROMetal,
                 // and never over RO_D3D9_BACKEND: an empty choice is worse
-                // than no choice.
-                if D3D9Backend.isROMetalBundled, D3D9Backend.override == nil {
+                // than no choice. The arm64 app has no DXVK to choose.
+                if D3D9Backend.isROMetalBundled, D3D9Backend.override == nil,
+                   WineArchitecture.bundled.backends.count > 1 {
                     Picker(Strings.menuD3D9Backend, selection: $model.d3d9Backend) {
                         ForEach(D3D9Backend.allCases) { Text($0.menuLabel).tag($0) }
                     }

@@ -12,6 +12,11 @@
 # The Wine tree the app ships (make restore)
 /.wine-runtime/
 
+# The native arm64 one (make runtime-arm64), and the provisioning profiles its
+# loader is signed with
+/.wine-runtime-arm64/
+*.provisionprofile
+
 # The Steam stub the app ships (make steam-stub)
 /.steam-stub/
 

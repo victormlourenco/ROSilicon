@@ -31,9 +31,10 @@ enum X87Backend: String, CaseIterable, Identifiable, Sendable {
         version.majorVersion >= firstSupportedMacOS
     }
 
-    /// Whether this Mac can run a hook. Read once: it cannot change under a
-    /// running launcher.
-    static let isSupportedHere = isSupported(
+    /// Whether a hook can run here: on this Mac, and with this app's Wine —
+    /// the arm64 one does not go through the Rosetta they patch. Read once: it
+    /// cannot change under a running launcher.
+    static let isSupportedHere = WineArchitecture.bundled.usesRosetta && isSupported(
         onMacOS: ProcessInfo.processInfo.operatingSystemVersion)
 
     /// What the choice amounts to on this Mac — itself where the hooks run,
