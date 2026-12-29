@@ -29,13 +29,9 @@ final class LauncherModel: ObservableObject {
     @Published private(set) var log: [LogLine] = []
     @Published var failure: String?
     @Published var clientURLText = Paths.defaultClientURL.absoluteString
-    /// Metal's frame-rate overlay, remembered between launches so someone
-    /// chasing a stutter does not have to switch it on every time.
-    @Published var metalHUD = UserDefaults.standard.bool(forKey: LauncherModel.metalHUDKey) {
-        didSet { UserDefaults.standard.set(metalHUD, forKey: Self.metalHUDKey) }
-    }
-    /// The x87 hook the game runs under, from the ⌥ menu. Remembered like the
-    /// overlay; takes effect on the next launch.
+    /// The ⌥ menu changes the overlay for this launcher session only.
+    @Published var metalHUD = LaunchOptions.initialMetalHUD()
+    /// The x87 hook the game runs under, remembered for the next launch.
     @Published var x87Backend = X87Backend(
         rawValue: UserDefaults.standard.string(forKey: LauncherModel.x87BackendKey) ?? ""
     ) ?? .default {
@@ -85,11 +81,8 @@ final class LauncherModel: ObservableObject {
     }
     /// Saved immediately, applied on the next Install/Repair or Play. Changing
     /// a preference must not start Wine or initialize a prefix on its own.
-    @Published var commandShortcuts = GameKeyboardSettings.load(
-        from: .standard).commandShortcuts {
-        didSet {
-            GameKeyboardSettings(commandShortcuts: commandShortcuts).save(to: .standard)
-        }
+    @Published var macDriver = GameMacDriverSettings.load(from: .standard) {
+        didSet { macDriver.save(to: .standard) }
     }
     /// Holds the Mac's top row on F1–F12 while a client is open, for the
     /// game's hotkey bars. Off unless asked for: it is a setting for the whole
@@ -141,7 +134,6 @@ final class LauncherModel: ObservableObject {
     private var playHold: Task<Void, Never>?
     private static let playHoldDuration: Duration = .seconds(5)
     private static let logLimit = 5_000
-    private static let metalHUDKey = "metalHUD"
     private static let x87BackendKey = "x87Backend"
     private static let vulkanDriverKey = "vulkanDriver"
     private static let d3d9BackendKey = "d3d9Backend"
@@ -253,11 +245,11 @@ final class LauncherModel: ObservableObject {
     func install(reinstallClient: Bool = false) {
         guard !phase.isBusy else { return }
         let paths = self.paths
-        let keyboard = GameKeyboardSettings(commandShortcuts: commandShortcuts)
+        let settings = macDriver
         let url = URL(string: clientURLText.trimmingCharacters(in: .whitespaces))
             ?? Paths.defaultClientURL
         start(.working) { [reporter] in
-            try await Installer(paths: paths, reporter: reporter, keyboard: keyboard)
+            try await Installer(paths: paths, reporter: reporter, macDriver: settings)
                 .installEverything(clientURL: url, reinstallClient: reinstallClient)
         }
     }
@@ -268,7 +260,7 @@ final class LauncherModel: ObservableObject {
         guard canPlay else { return }
         let runner = GameRunner(
             paths: paths, reporter: reporter, metalHUD: metalHUD, options: launchOptions,
-            keyboard: GameKeyboardSettings(commandShortcuts: commandShortcuts), x87: x87Backend,
+            macDriver: macDriver, x87: x87Backend,
             vulkan: vulkanDriver, d3d9: d3d9Backend,
             renderScale: rometalRenderScale, antiAliasing: rometalAntiAliasing, sprites: rometalSprites,
             frameCap: rometalFrameCap)

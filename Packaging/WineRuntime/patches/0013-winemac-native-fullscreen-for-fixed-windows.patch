@@ -1,0 +1,561 @@
+diff --git a/dlls/winemac.drv/cocoa_app.h b/dlls/winemac.drv/cocoa_app.h
+index 60b9d21..3c4490d 100644
+--- a/dlls/winemac.drv/cocoa_app.h
++++ b/dlls/winemac.drv/cocoa_app.h
+@@ -90,6 +90,7 @@ enum {
+     NSTimeInterval lastSetCursorPositionTime;
+
+     id<WineClipCursorHandler> clipCursorHandler;
++    CGRect requestedClipRect;
+
+     NSImage* applicationIcon;
+
+@@ -134,6 +135,7 @@ enum {
+     - (BOOL) isAnyWineWindowVisible;
+     - (void) adjustWindowLevels;
+     - (void) updateFullscreenWindows;
++    - (void) refreshCursorClipForWindow:(WineWindow*)window;
+
+     - (BOOL) handleEvent:(NSEvent*)anEvent;
+     - (void) didSendEvent:(NSEvent*)anEvent;
+diff --git a/dlls/winemac.drv/cocoa_app.m b/dlls/winemac.drv/cocoa_app.m
+index 0b3d1df..a6f8a17 100644
+--- a/dlls/winemac.drv/cocoa_app.m
++++ b/dlls/winemac.drv/cocoa_app.m
+@@ -25,6 +25,7 @@
+ #import "cocoa_cursorclipping.h"
+ #import "cocoa_event.h"
+ #import "cocoa_window.h"
++#import "cocoa_fullscreen.h"
+
+ #pragma GCC diagnostic ignored "-Wdeclaration-after-statement"
+
+@@ -1261,6 +1262,17 @@ - (void) handleCommandTab
+         }
+     }
+
++    /* Mouse events carry their own target. The Win32 cursor APIs have
++       no HWND, so use the capture window or the active Wine window. */
++    - (CGAffineTransform) cursorTransform
++    {
++        NSWindow* window;
++        if (!force_native_fullscreen) return CGAffineTransformIdentity;
++        window = mouseCaptureWindow ?: [NSApp keyWindow];
++        if (![window isKindOfClass:[WineWindow class]]) return CGAffineTransformIdentity;
++        return [(WineWindow*)window fullscreenTransform];
++    }
++
+     - (BOOL) setCursorPosition:(CGPoint)pos
+     {
+         BOOL ret;
+@@ -1303,6 +1315,9 @@ - (BOOL) setCursorPosition:(CGPoint)pos
+         {
+             WineEventQueue* queue;
+
++            if (force_native_fullscreen)
++                pos = CGPointApplyAffineTransform(pos, CGAffineTransformInvert(self.cursorTransform));
++
+             // Discard all pending mouse move events.
+             [eventQueuesLock lock];
+             for (queue in eventQueues)
+@@ -1337,6 +1352,12 @@ - (BOOL) startClippingCursor:(CGRect)rect
+                 clipCursorHandler = [[WineEventTapClipCursorHandler alloc] init];
+         }
+
++        if (force_native_fullscreen)
++        {
++            requestedClipRect = cgrect_win_from_mac(rect);
++            rect = fullscreen_clip_rect(rect, self.cursorTransform);
++        }
++
+         if (self.clippingCursor && CGRectEqualToRect(rect, clipCursorHandler.cursorClipRect))
+             return TRUE;
+
+@@ -1350,6 +1371,14 @@ - (BOOL) startClippingCursor:(CGRect)rect
+         return TRUE;
+     }
+
++    - (void) refreshCursorClipForWindow:(WineWindow*)window
++    {
++        if (window != (mouseCaptureWindow ?: [NSApp keyWindow])) return;
++        forceNextMouseMoveAbsolute = TRUE;
++        if (self.clippingCursor)
++            [self startClippingCursor:cgrect_mac_from_win(requestedClipRect)];
++    }
++
+     - (BOOL) stopClippingCursor
+     {
+         if (!self.clippingCursor)
+@@ -1545,6 +1574,8 @@ - (void) handleMouseMove:(NSEvent*)anEvent
+             {
+                 if (self.clippingCursor)
+                     [clipCursorHandler clipCursorLocation:&point];
++                if (force_native_fullscreen)
++                    point = CGPointApplyAffineTransform(point, CGAffineTransformInvert(targetWindow.fullscreenTransform));
+                 point = cgpoint_win_from_mac(point);
+
+                 event = macdrv_create_event(MOUSE_MOVED_ABSOLUTE, targetWindow);
+@@ -1557,6 +1588,7 @@ - (void) handleMouseMove:(NSEvent*)anEvent
+             else
+             {
+                 double scale = retina_on ? 2 : 1;
++                if (force_native_fullscreen) scale /= targetWindow.fullscreenTransform.a;
+
+                 /* Add event delta to accumulated delta error */
+                 /* deltaY is already flipped */
+@@ -1649,7 +1681,16 @@ - (void) handleMouseButton:(NSEvent*)theEvent
+                     NSPoint nspoint = [self flippedMouseLocation:NSPointFromCGPoint(pt)];
+                     NSRect contentRect = [window contentRectForFrameRect:[window frame]];
+                     process = NSMouseInRect(nspoint, contentRect, NO);
+-                    if (process && [window styleMask] & NSWindowStyleMaskResizable)
++                    if (process && force_native_fullscreen && window.fixedFullscreen)
++                    {
++                        /* No grow box on a fixed client, and the bars are outside it. */
++                        if (!NSIsEmptyRect(window.fixedContentRect))
++                        {
++                            CGRect image = CGRectApplyAffineTransform(window.fixedContentRect, window.fullscreenTransform);
++                            process = CGRectContainsPoint(image, pt);
++                        }
++                    }
++                    else if (process && [window styleMask] & NSWindowStyleMaskResizable)
+                     {
+                         // Ignore clicks in the grow box (resize widget).
+                         HIPoint origin = { 0, 0 };
+@@ -1690,6 +1731,8 @@ - (void) handleMouseButton:(NSEvent*)theEvent
+             {
+                 macdrv_event* event;
+
++                if (force_native_fullscreen)
++                    pt = CGPointApplyAffineTransform(pt, CGAffineTransformInvert(window.fullscreenTransform));
+                 pt = cgpoint_win_from_mac(pt);
+
+                 event = macdrv_create_event(MOUSE_BUTTON, window);
+@@ -1781,6 +1824,12 @@ - (void) handleScrollWheel:(NSEvent*)theEvent
+                 double x, y;
+                 BOOL continuous = FALSE;
+
++                if (force_native_fullscreen)
++                {
++                    pt = CGPointApplyAffineTransform(pt, CGAffineTransformInvert(window.fullscreenTransform));
++                    if (!mouseCaptureWindow && !NSIsEmptyRect(window.fixedContentRect) &&
++                        !CGRectContainsPoint(window.fixedContentRect, pt)) return;
++                }
+                 pt = cgpoint_win_from_mac(pt);
+
+                 event = macdrv_create_event(MOUSE_SCROLL, window);
+@@ -2641,7 +2690,10 @@ int macdrv_get_cursor_position(CGPoint *pos)
+ {
+     OnMainThread(^{
+         NSPoint location = [NSEvent mouseLocation];
+-        location = [[WineApplicationController sharedController] flippedMouseLocation:location];
++        WineApplicationController* controller = [WineApplicationController sharedController];
++        location = [controller flippedMouseLocation:location];
++        if (force_native_fullscreen)
++            location = CGPointApplyAffineTransform(location, CGAffineTransformInvert(controller.cursorTransform));
+         *pos = cgpoint_win_from_mac(NSPointToCGPoint(location));
+     });
+
+@@ -2659,7 +2711,11 @@ int macdrv_set_cursor_position(CGPoint pos)
+     __block int ret;
+
+     OnMainThread(^{
+-        ret = [[WineApplicationController sharedController] setCursorPosition:cgpoint_mac_from_win(pos)];
++        WineApplicationController* controller = [WineApplicationController sharedController];
++        CGPoint point = cgpoint_mac_from_win(pos);
++        if (force_native_fullscreen)
++            point = CGPointApplyAffineTransform(point, controller.cursorTransform);
++        ret = [controller setCursorPosition:point];
+     });
+
+     return ret;
+diff --git a/dlls/winemac.drv/cocoa_fullscreen.h b/dlls/winemac.drv/cocoa_fullscreen.h
+new file mode 100644
+index 0000000..4a296e9
+--- /dev/null
++++ b/dlls/winemac.drv/cocoa_fullscreen.h
+@@ -0,0 +1,42 @@
++/* Map fixed-size Wine content to its aspect-fitted macOS presentation.
++ * Both rectangles are in top-down screen points. Retina conversion belongs
++ * at the existing Mac driver boundary, outside this transform.
++ */
++#ifndef __WINE_MACDRV_COCOA_FULLSCREEN_H
++#define __WINE_MACDRV_COCOA_FULLSCREEN_H
++
++#include <CoreGraphics/CoreGraphics.h>
++#include <math.h>
++
++static inline CGAffineTransform fullscreen_transform(CGRect content, CGRect screen)
++{
++    CGFloat scale;
++
++    if (CGRectIsEmpty(content) || CGRectIsEmpty(screen)) return CGAffineTransformIdentity;
++    scale = fmin(screen.size.width / content.size.width,
++                 screen.size.height / content.size.height);
++    return CGAffineTransformMake(scale, 0, 0, scale,
++                                 CGRectGetMidX(screen) - scale * CGRectGetMidX(content),
++                                 CGRectGetMidY(screen) - scale * CGRectGetMidY(content));
++}
++
++/* The content view is flipped. Extra room around the image is outside
++ * the client, with the same origin and scale as the inverse mouse map. */
++static inline CGRect fullscreen_bounds(CGRect content, CGRect screen, CGAffineTransform transform)
++{
++    CGRect bounds = CGRectApplyAffineTransform(screen, CGAffineTransformInvert(transform));
++    return CGRectOffset(bounds, -content.origin.x, -content.origin.y);
++}
++
++/* The event tap treats the far edge as inclusive minus one point. Even a
++ * single-pixel ClipCursor request must span at least one physical point. */
++static inline CGRect fullscreen_clip_rect(CGRect rect, CGAffineTransform transform)
++{
++    if (CGAffineTransformIsIdentity(transform)) return rect;
++    rect = CGRectApplyAffineTransform(rect, transform);
++    rect.size.width = fmax(1, rect.size.width);
++    rect.size.height = fmax(1, rect.size.height);
++    return rect;
++}
++
++#endif
+diff --git a/dlls/winemac.drv/cocoa_window.h b/dlls/winemac.drv/cocoa_window.h
+index 466ee87..af0061e 100644
+--- a/dlls/winemac.drv/cocoa_window.h
++++ b/dlls/winemac.drv/cocoa_window.h
+@@ -66,6 +66,9 @@
+     BOOL enteringFullScreen;
+     BOOL exitingFullScreen;
+     NSRect nonFullscreenFrame;
++    BOOL fixedFullscreen;
++    NSRect fixedContentRect;  /* logical content in top-down screen points, empty outside the Space */
++    CGAffineTransform fullscreenTransform;
+     NSTimeInterval enteredFullScreenTime;
+
+     int draggingPhase;
+@@ -89,6 +92,9 @@
+ @property (readonly, getter=isFullscreen, nonatomic) BOOL fullscreen;
+ @property (readonly, getter=isFakingClose, nonatomic) BOOL fakingClose;
+ @property (readonly, nonatomic) NSRect wine_fractionalFrame;
++@property (readonly, nonatomic) BOOL fixedFullscreen;
++@property (readonly, nonatomic) NSRect fixedContentRect;
++@property (readonly, nonatomic) CGAffineTransform fullscreenTransform;
+
+ /* Whether this window, when ordered in and not miniaturized, would appear to
+    the user on-screen. That means it has a non-zero size and is not empty-
+diff --git a/dlls/winemac.drv/cocoa_window.m b/dlls/winemac.drv/cocoa_window.m
+index bcbc48a..4112d3c 100644
+--- a/dlls/winemac.drv/cocoa_window.m
++++ b/dlls/winemac.drv/cocoa_window.m
+@@ -28,6 +28,7 @@
+ #include <dlfcn.h>
+
+ #import "cocoa_window.h"
++#import "cocoa_fullscreen.h"
+
+ #import "cocoa_app.h"
+ #import "cocoa_event.h"
+@@ -76,7 +77,7 @@ static NSUInteger style_mask_for_features(const struct macdrv_window_features* w
+         style_mask = NSWindowStyleMaskTitled;
+         if (wf->close_button) style_mask |= NSWindowStyleMaskClosable;
+         if (wf->minimize_button) style_mask |= NSWindowStyleMaskMiniaturizable;
+-        if (wf->resizable || wf->maximize_button) style_mask |= NSWindowStyleMaskResizable;
++        if (wf->resizable || wf->maximize_button || wf->fixed_fullscreen) style_mask |= NSWindowStyleMaskResizable;
+         if (wf->utility) style_mask |= NSWindowStyleMaskUtilityWindow;
+     }
+     else style_mask = NSWindowStyleMaskBorderless;
+@@ -802,6 +803,8 @@ - (NSRect) firstRectForCharacterRange:(NSRange)aRange
+         ret = NSRectFromCGRect(cgrect_mac_from_win(ime_composition_rect));
+         pthread_mutex_unlock(&ime_composition_rect_mutex);
+
++        if (force_native_fullscreen && [self.window isKindOfClass:[WineWindow class]])
++            ret = CGRectApplyAffineTransform(ret, [(WineWindow*)self.window fullscreenTransform]);
+         [[WineApplicationController sharedController] flipRect:&ret];
+         return ret;
+     }
+@@ -870,6 +873,7 @@ @implementation WineWindow
+
+     @synthesize disabled, noForeground, preventsAppActivation, floating, fullscreen, fakingClose, closing, latentParentWindow, hwnd, queue;
+     @synthesize drawnSinceShown;
++    @synthesize fixedFullscreen, fixedContentRect, fullscreenTransform;
+     @synthesize shapeChangedSinceLastDraw;
+     @synthesize usePerPixelAlpha;
+     @synthesize ime_update, commandDone;
+@@ -911,6 +915,8 @@ + (WineWindow*) createWindowWithFeatures:(const struct macdrv_window_features*)w
+         window->savedContentMinSize = NSZeroSize;
+         window->savedContentMaxSize = NSMakeSize(FLT_MAX, FLT_MAX);
+         window->resizable = wf->resizable;
++        window->fixedFullscreen = wf->fixed_fullscreen;
++        window->fullscreenTransform = CGAffineTransformIdentity;
+
+         [window registerForDraggedTypes:@[@"public.data" /* UTTypeData */, @"public.content" /* UTTypeContent */]];
+
+@@ -993,7 +999,12 @@ - (void) adjustFeaturesForState
+         if ([self collectionBehavior] & NSWindowCollectionBehaviorFullScreenPrimary)
+             [[self standardWindowButton:NSWindowFullScreenButton] setEnabled:!self.disabled];
+
+-        if ([self preventResizing])
++        if (!NSIsEmptyRect(fixedContentRect))
++        {
++            [self setContentMinSize:NSZeroSize];
++            [self setContentMaxSize:NSMakeSize(FLT_MAX, FLT_MAX)];
++        }
++        else if ([self preventResizing])
+         {
+             NSSize size = [self contentRectForFrameRect:self.wine_fractionalFrame].size;
+             [self setContentMinSize:size];
+@@ -1005,6 +1016,11 @@ - (void) adjustFeaturesForState
+             [self setContentMinSize:savedContentMinSize];
+         }
+
++        /* AppKit can disable the green button when min and max agree.
++           Keep the window fixed on the desktop, but allow a full-size Space. */
++        if (fixedFullscreen && (self.collectionBehavior & NSWindowCollectionBehaviorFullScreenPrimary))
++            [[self standardWindowButton:NSWindowZoomButton] setEnabled:!self.disabled];
++
+         if (allow_immovable_windows || cursor_clipping_locks_windows)
+             [self setMovable:[self allowsMovingWithMaximized:maximized]];
+     }
+@@ -1043,6 +1059,7 @@ - (void) setWindowFeatures:(const struct macdrv_window_features*)wf
+         NSUInteger currentStyle = [self styleMask];
+         NSUInteger newStyle = style_mask_for_features(wf) | (currentStyle & ~usedStyles);
+
++        fixedFullscreen = wf->fixed_fullscreen;
+         self.preventsAppActivation = wf->prevents_app_activation;
+
+         if (newStyle != currentStyle)
+@@ -1794,8 +1811,53 @@ - (void) setFrameAndWineFrame:(NSRect)frame
+ #endif
+     }
+
++    /* Only the Cocoa window changes size. Keep the game and its client
++       surface at their windowed resolution, including during transitions. */
++    - (void) updateFixedFullscreen
++    {
++        WineApplicationController* controller = [WineApplicationController sharedController];
++        NSRect screen;
++        CGAffineTransform previous = fullscreenTransform;
++
++        if (NSIsEmptyRect(fixedContentRect) || enteringFullScreen || exitingFullScreen) return;
++        screen = [self convertRectToScreen:[self.contentView convertRect:self.contentView.bounds toView:nil]];
++        if (NSIsEmptyRect(screen)) return;
++        [controller flipRect:&screen];
++        fullscreenTransform = fullscreen_transform(fixedContentRect, screen);
++        self.contentView.bounds = fullscreen_bounds(fixedContentRect, screen, fullscreenTransform);
++        if (!CGAffineTransformEqualToTransform(previous, fullscreenTransform))
++            [controller refreshCursorClipForWindow:self];
++    }
++
++    - (void) restoreFixedWindow
++    {
++        /* Ignore AppKit resize notifications until the original frame and
++           the view's coordinates agree again. */
++        ignore_windowResize = TRUE;
++        [self setFrameAndWineFrame:nonFullscreenFrame];
++        ignore_windowResize = FALSE;
++        fixedContentRect = NSZeroRect;
++        fullscreenTransform = CGAffineTransformIdentity;
++        self.contentView.bounds = NSMakeRect(0, 0, NSWidth(self.contentView.frame), NSHeight(self.contentView.frame));
++        self.backgroundColor = self.opaque ? [NSColor windowBackgroundColor] : [NSColor clearColor];
++        [self adjustFeaturesForState];
++        [[WineApplicationController sharedController] refreshCursorClipForWindow:self];
++    }
++
+     - (void) setFrameFromWine:(NSRect)contentRect
+     {
++        if (!NSIsEmptyRect(fixedContentRect) && !NSIsEmptyRect(contentRect))
++        {
++            /* A display change can cause Wine to reassert its logical frame.
++               Save it for exit, without moving the fullscreen window. */
++            fixedContentRect = contentRect;
++            [[WineApplicationController sharedController] flipRect:&contentRect];
++            nonFullscreenFrame = [[self class] frameRectForContentRect:contentRect
++                                                styleMask:self.styleMask & ~NSWindowStyleMaskFullScreen];
++            [self updateFixedFullscreen];
++            return;
++        }
++
+         /* Origin is (left, top) in a top-down space.  Need to convert it to
+            (left, bottom) in a bottom-up space. */
+         [[WineApplicationController sharedController] flipRect:&contentRect];
+@@ -2001,7 +2063,7 @@ - (void) setWineMinSize:(NSSize)minSize maxSize:(NSSize)maxSize
+     {
+         savedContentMinSize = minSize;
+         savedContentMaxSize = maxSize;
+-        if (![self preventResizing])
++        if (NSIsEmptyRect(fixedContentRect) && ![self preventResizing])
+         {
+             [self setContentMinSize:minSize];
+             [self setContentMaxSize:maxSize];
+@@ -2554,6 +2616,13 @@ - (void) setRetinaMode:(BOOL)mode
+             temp.height *= scale;
+         self.contentMaxSize = temp;
+
++        if (!NSIsEmptyRect(fixedContentRect))
++        {
++            CGAffineTransform resize = CGAffineTransformMakeScale(scale, scale);
++            [self setFrameFromWine:CGRectApplyAffineTransform(fixedContentRect, resize)];
++            return;
++        }
++
+         ignore_windowResize = TRUE;
+         [self setFrameAndWineFrame:frame];
+         ignore_windowResize = FALSE;
+@@ -2711,6 +2780,9 @@ - (NSSize) window:(NSWindow*)window willUseFullScreenContentSize:(NSSize)propose
+         macdrv_query* query;
+         NSSize size;
+
++        /* The Win32 maximum describes the logical window, not its Space. */
++        if (fixedFullscreen) return proposedSize;
++
+         query = macdrv_create_query();
+         query->type = QUERY_MIN_MAX_INFO;
+         query->window = [self retain];
+@@ -2779,6 +2851,7 @@ - (void) windowDidEnterFullScreen:(NSNotification*)notification
+     {
+         enteringFullScreen = FALSE;
+         enteredFullScreenTime = [[NSProcessInfo processInfo] systemUptime];
++        if (!NSIsEmptyRect(fixedContentRect)) [self updateFixedFullscreen];
+         if (pendingOrderOut)
+             [self doOrderOut];
+     }
+@@ -2786,7 +2859,10 @@ - (void) windowDidEnterFullScreen:(NSNotification*)notification
+     - (void) windowDidExitFullScreen:(NSNotification*)notification
+     {
+         exitingFullScreen = FALSE;
+-        [self setFrameAndWineFrame:nonFullscreenFrame];
++        if (!NSIsEmptyRect(fixedContentRect))
++            [self restoreFixedWindow];
++        else
++            [self setFrameAndWineFrame:nonFullscreenFrame];
+         [self windowDidResize:nil];
+         if (pendingOrderOut)
+             [self doOrderOut];
+@@ -2796,6 +2872,8 @@ - (void) windowDidFailToEnterFullScreen:(NSWindow*)window
+     {
+         enteringFullScreen = FALSE;
+         enteredFullScreenTime = 0;
++        if (!NSIsEmptyRect(fixedContentRect))
++            [self restoreFixedWindow];
+         if (pendingOrderOut)
+             [self doOrderOut];
+     }
+@@ -2836,6 +2914,12 @@ - (void)windowDidResize:(NSNotification *)notification skipSizeMove:(BOOL)skipSi
+     {
+         NSRect frame = self.wine_fractionalFrame;
+
++        if (!NSIsEmptyRect(fixedContentRect))
++        {
++            if (!ignore_windowResize) [self updateFixedFullscreen];
++            return;
++        }
++
+         if ([self inLiveResize])
+         {
+             if (NSMinX(frame) != NSMinX(frameAtResizeStart))
+@@ -2884,6 +2968,12 @@ - (BOOL) windowShouldZoom:(NSWindow*)window toFrame:(NSRect)newFrame
+             macdrv_release_event(event);
+             return NO;
+         }
++        else if (fixedFullscreen)
++        {
++            if (self.collectionBehavior & NSWindowCollectionBehaviorFullScreenPrimary)
++                [self toggleFullScreen:self];
++            return NO;
++        }
+         else if (!resizable)
+         {
+             macdrv_window_maximize_requested(self.hwnd);
+@@ -2916,11 +3006,20 @@ - (void) windowWillEnterFullScreen:(NSNotification*)notification
+     {
+         enteringFullScreen = TRUE;
+         nonFullscreenFrame = self.wine_fractionalFrame;
++        if (fixedFullscreen)
++        {
++            fixedContentRect = [[self class] contentRectForFrameRect:nonFullscreenFrame
++                                             styleMask:self.styleMask & ~NSWindowStyleMaskFullScreen];
++            [[WineApplicationController sharedController] flipRect:&fixedContentRect];
++            self.backgroundColor = [NSColor blackColor];
++            [self adjustFeaturesForState];
++        }
+     }
+
+     - (void) windowWillExitFullScreen:(NSNotification*)notification
+     {
+         exitingFullScreen = TRUE;
++        if (!NSIsEmptyRect(fixedContentRect)) return;
+         [self postWindowFrameChanged:nonFullscreenFrame fullscreen:FALSE resizing:FALSE skipSizeMove:FALSE];
+     }
+
+@@ -3292,8 +3391,12 @@ void macdrv_get_cocoa_window_frame(WineWindow *window, CGRect* out_frame)
+     OnMainThread(^{
+         NSRect frame;
+
+-        frame = [window contentRectForFrameRect:[window wine_fractionalFrame]];
+-        [[WineApplicationController sharedController] flipRect:&frame];
++        frame = window.fixedContentRect;
++        if (NSIsEmptyRect(frame))
++        {
++            frame = [window contentRectForFrameRect:[window wine_fractionalFrame]];
++            [[WineApplicationController sharedController] flipRect:&frame];
++        }
+         *out_frame = cgrect_win_from_mac(NSRectToCGRect(frame));
+     });
+ }
+diff --git a/dlls/winemac.drv/macdrv_cocoa.h b/dlls/winemac.drv/macdrv_cocoa.h
+index 00bd070..bdfaf7e 100644
+--- a/dlls/winemac.drv/macdrv_cocoa.h
++++ b/dlls/winemac.drv/macdrv_cocoa.h
+@@ -121,6 +121,7 @@ struct macdrv_query;
+ /* main */
+ extern int topmost_float_inactive;
+ extern bool capture_displays_for_fullscreen;
++extern bool force_native_fullscreen;
+ /* CrossOver Hack 10912: Mac Edit menu */
+ extern int mac_edit_menu;
+ extern bool left_option_is_alt;
+@@ -467,6 +468,7 @@ struct macdrv_window_features {
+     unsigned int    minimize_button:1;
+     unsigned int    resizable:1;
+     unsigned int    maximize_button:1;
++    unsigned int    fixed_fullscreen:1;
+     unsigned int    utility:1;
+     unsigned int    shadow:1;
+     unsigned int    prevents_app_activation:1;
+diff --git a/dlls/winemac.drv/macdrv_main.c b/dlls/winemac.drv/macdrv_main.c
+index 951fc67..b8bec5d 100644
+--- a/dlls/winemac.drv/macdrv_main.c
++++ b/dlls/winemac.drv/macdrv_main.c
+@@ -39,6 +39,7 @@ C_ASSERT(NUM_EVENT_TYPES <= sizeof(macdrv_event_mask) * 8);
+
+ int topmost_float_inactive = TOPMOST_FLOAT_INACTIVE_NONFULLSCREEN;
+ bool capture_displays_for_fullscreen = false;
++bool force_native_fullscreen = false;
+ bool allow_vsync = true;
+ bool allow_set_gamma = true;
+ /* CrossOver Hack 10912: Mac Edit menu */
+@@ -312,6 +313,10 @@ static void setup_options(void)
+     if (!get_config_key(hkey, appkey, "CaptureDisplaysForFullscreen", buffer, sizeof(buffer)))
+         capture_displays_for_fullscreen = IS_OPTION_TRUE(buffer[0]);
+
++    /* Only explicit per-application requests. Never relax fixed windows prefix-wide. */
++    if (!get_config_key(0, appkey, "ForceNativeFullscreen", buffer, sizeof(buffer)))
++        force_native_fullscreen = IS_OPTION_TRUE(buffer[0]);
++
+     if (!get_config_key(hkey, appkey, "AllowVerticalSync", buffer, sizeof(buffer)))
+         allow_vsync = IS_OPTION_TRUE(buffer[0]);
+
+diff --git a/dlls/winemac.drv/window.c b/dlls/winemac.drv/window.c
+index f782c30..356921b 100644
+--- a/dlls/winemac.drv/window.c
++++ b/dlls/winemac.drv/window.c
+@@ -88,5 +88,11 @@ static struct macdrv_window_features get_cocoa_window_features(struct macdrv_win
+     if (ex_style & WS_EX_NOACTIVATE) wf.prevents_app_activation = TRUE;
+     if (EqualRect(&data->rects.window, &data->rects.visible)) return wf;
+
+-    return get_window_features_for_style(style, ex_style, data->shaped);
++    wf = get_window_features_for_style(style, ex_style, data->shaped);
++    /* Keep the Win32 styles and geometry, including the absence of WS_THICKFRAME.
++       Only the Cocoa peer of a standalone, decorated window gets this capability. */
++    wf.fixed_fullscreen = force_native_fullscreen && wf.title_bar && !wf.resizable &&
++                          !wf.utility && !wf.prevents_app_activation && !(style & WS_CHILD) &&
++                          !(ex_style & WS_EX_DLGMODALFRAME) && !NtUserGetWindowRelative(data->hwnd, GW_OWNER);
++    return wf;
+ }

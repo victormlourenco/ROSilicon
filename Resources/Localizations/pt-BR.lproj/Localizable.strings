@@ -54,6 +54,8 @@
 "menu.x87_backend.disabled" = "Nenhuma (Rosetta padrão)";
 "menu.command_shortcuts" = "Usar ⌘ nos atalhos do jogo";
 "help.command_shortcuts" = "Envia ⌘A/C/V/X/Z ao jogo como atalhos com Alt, em vez de comandos de edição do Mac. Use Control para editar texto. Vale ao iniciar o jogo novamente; desative para restaurar os comandos de edição do Mac.";
+"menu.native_fullscreen" = "Permitir tela cheia do macOS no modo janela";
+"help.native_fullscreen" = "Mantenha o Ragnarok no modo janela. Na próxima vez que abrir o jogo, clique no botão verde para ajustá-lo à tela em uma Mesa própria.";
 "menu.function_keys" = "Usar F1–F12 como teclas de função no jogo";
 "help.function_keys" = "Enquanto o jogo está aberto, a fileira de cima envia F1–F12 para as barras de atalhos em vez de brilho, volume e o resto; segure fn para esses. É o mesmo ajuste do Mac inteiro que existe em Ajustes do Sistema, emprestado enquanto houver um cliente aberto e devolvido assim que o último fecha.";
 "menu.discord_presence" = "Mostrar a atividade do jogo no Discord";
@@ -186,6 +188,8 @@
 "log.x87_needs_macos" = "A tradução x87 acelerada precisa do macOS %d ou posterior: o código x87 do cliente roda no Rosetta padrão, mais lentamente.";
 "log.command_shortcuts_on" = "Atalhos do jogo com Command ativados: menu Editar do Mac desativado para Ragexe.exe.";
 "log.command_shortcuts_off" = "Atalhos do jogo com Command desativados: comandos de edição do Mac restaurados para Ragexe.exe.";
+"log.native_fullscreen_on" = "Tela cheia do macOS ativada para o Ragexe.exe no modo janela.";
+"log.native_fullscreen_off" = "Tela cheia do macOS desativada para o Ragexe.exe no modo janela.";
 "log.function_keys_standard" = "Teclas de função: F1–F12 para o jogo, restauradas ao fechar";
 "log.function_keys_restored" = "Teclas de função: de volta ao ajuste do próprio Mac";
 "log.function_keys_not_restored" = "Teclas de função: não foi possível restaurar — veja Ajustes do Sistema › Teclado";

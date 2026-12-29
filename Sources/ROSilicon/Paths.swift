@@ -209,13 +209,19 @@ struct Paths: Sendable {
 
     var downloads: URL { root.appending(path: "downloads") }
 
-    /// How the bundled runtime names itself, e.g. "11.13 (r16)", read from the
-    /// lock the build embeds in the tree. nil when the app was built without a
-    /// runtime, or the lock cannot be read.
-    static var bundledWineVersion: String? {
+    private static var bundledWineLock: [String: Any]? {
         let lock = bundledWineRoot.appending(path: "share/wowsilicon/runtime-lock.json")
-        guard let data = try? Data(contentsOf: lock),
-              let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+        guard let data = try? Data(contentsOf: lock) else { return nil }
+        return try? JSONSerialization.jsonObject(with: data) as? [String: Any]
+    }
+
+    /// Older runtimes silently ignore the setting even when reg add succeeds.
+    static let supportsNativeFullscreen =
+        (bundledWineLock?["features"] as? [String])?.contains("ForceNativeFullscreen") == true
+
+    /// Wine version and revision from the bundled runtime's lock.
+    static var bundledWineVersion: String? {
+        guard let json = bundledWineLock,
               let wine = (json["wine"] as? [String: Any])?["version"] as? String
         else { return nil }
         guard let revision = json["runtimeRevision"] as? Int else { return wine }

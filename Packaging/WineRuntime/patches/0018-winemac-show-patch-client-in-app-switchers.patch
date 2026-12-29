@@ -1,0 +1,66 @@
+diff --git a/dlls/winemac.drv/cocoa_app.m b/dlls/winemac.drv/cocoa_app.m
+index a794c1b..d01220c 100644
+--- a/dlls/winemac.drv/cocoa_app.m
++++ b/dlls/winemac.drv/cocoa_app.m
+@@ -700,9 +700,10 @@ - (void) adjustWindowLevels:(BOOL)active
+             NSInteger origLevel = [window level];
+             NSInteger newLevel = [window minimumLevelForActive:active];
+
+-            /* A topmost game must also fall back to normal window level
+-             * when inactive, even after the desktop mode changes. */
+-            if (!active && window == fullscreenSwitchTarget)
++            /* Inactive topmost windows need to return to the normal level
++             * so a switcher can find them after focus moves elsewhere. */
++            if (!active && (window == fullscreenSwitchTarget ||
++                            patch_client_window([[NSBundle mainBundle] bundleIdentifier], window)))
+                 newLevel = NSNormalWindowLevel;
+             else if (window.floating)
+             {
+diff --git a/dlls/winemac.drv/cocoa_restore.h b/dlls/winemac.drv/cocoa_restore.h
+index 894a9c0..b1d3220 100644
+--- a/dlls/winemac.drv/cocoa_restore.h
++++ b/dlls/winemac.drv/cocoa_restore.h
+@@ -5,6 +5,15 @@
+ #ifndef __WINE_MACDRV_COCOA_RESTORE_H
+ #define __WINE_MACDRV_COCOA_RESTORE_H
+
++/* The patcher draws its own frame. Match its main window even while a
++ * modal dialog has it disabled, without promoting the dialog or a tooltip. */
++static inline BOOL patch_client_window(NSString *bundle, WineWindow *window)
++{
++    return [bundle isEqualToString:@"com.rosilicon.wine.updater"] &&
++           [window.title isEqualToString:@"Patch Client"] &&
++           !window.preventsAppActivation && ![window parentWindow];
++}
++
+ static inline BOOL fullscreen_game_window(WineWindow *window)
+ {
+     return !window.fixedFullscreen && !window.disabled && !window.noForeground &&
+diff --git a/dlls/winemac.drv/cocoa_window.m b/dlls/winemac.drv/cocoa_window.m
+index cad37c5..5059678 100644
+--- a/dlls/winemac.drv/cocoa_window.m
++++ b/dlls/winemac.drv/cocoa_window.m
+@@ -29,6 +29,7 @@
+
+ #import "cocoa_window.h"
+ #import "cocoa_fullscreen.h"
++#import "cocoa_restore.h"
+
+ #import "cocoa_app.h"
+ #import "cocoa_event.h"
+@@ -2293,11 +2294,12 @@ - (void) checkEmptyShaped
+     /*
+      * ---------- NSWindow method overrides ----------
+      */
+-    /* The borderless game is the app's main window. Reporting an auxiliary
+-     * NSPanel subrole can exclude it from accessibility-based switchers. */
++    /* A borderless main window can otherwise look like an auxiliary panel
++     * to accessibility-based switchers. */
+     - (NSAccessibilitySubrole) accessibilitySubrole
+     {
+-        if ([[WineApplicationController sharedController] isDedicatedFullscreenWindow:self])
++        if (patch_client_window([[NSBundle mainBundle] bundleIdentifier], self) ||
++            [[WineApplicationController sharedController] isDedicatedFullscreenWindow:self])
+             return NSAccessibilityStandardWindowSubrole;
+         return [super accessibilitySubrole];
+     }

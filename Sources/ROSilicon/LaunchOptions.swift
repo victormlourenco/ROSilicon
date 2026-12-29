@@ -16,6 +16,13 @@ struct LaunchOptions: Sendable {
     /// fixme lines would drown everything else in the log.
     static let defaultWineDebug = "-all"
 
+    /// Only a launch argument such as `-metalHUD YES` can start with the
+    /// overlay enabled. Older builds saved the menu toggle in preferences.
+    static func initialMetalHUD(in defaults: UserDefaults = .standard) -> Bool {
+        let arguments = defaults.volatileDomain(forName: UserDefaults.argumentDomain)
+        return (arguments["metalHUD"] as? NSString)?.boolValue == true
+    }
+
     var wineDebugValue: String {
         let trimmed = wineDebug.trimmingCharacters(in: .whitespacesAndNewlines)
         return trimmed.isEmpty ? Self.defaultWineDebug : trimmed
@@ -39,12 +46,14 @@ struct LaunchOptions: Sendable {
     /// Applies both to an environment on its way to a process, and returns the
     /// extra variables as `NAME=value` for the log.
     ///
-    /// The extras go on last so they win: someone overriding `WINEDLLOVERRIDES`
-    /// or `WINEDEBUG` from the sheet means it.
+    /// Extra variables can override Wine settings. The overlay follows the
+    /// session toggle even when the environment or the sheet contains an old value.
     @discardableResult
-    func apply(to environment: inout [String: String]) -> [String] {
+    func apply(to environment: inout [String: String], metalHUD: Bool = false) -> [String] {
         environment["WINEDEBUG"] = wineDebugValue
-        let extras = extraVariables
+        environment["MTL_HUD_ENABLED"] = metalHUD ? "1" : nil
+        var extras = extraVariables
+        extras.removeValue(forKey: "MTL_HUD_ENABLED")
         for (name, value) in extras { environment[name] = value }
         return extras.sorted { $0.key < $1.key }.map { "\($0.key)=\($0.value)" }
     }

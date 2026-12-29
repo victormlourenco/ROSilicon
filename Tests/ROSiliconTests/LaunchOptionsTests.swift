@@ -5,6 +5,25 @@ import Testing
 @Suite(.timeLimit(.minutes(1)))
 struct LaunchOptionsTests {
 
+    // MARK: - Metal overlay
+
+    @Test func savedOverlaySettingDoesNotEnableANewSession() throws {
+        let suite = "ROSiliconTests.\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        defaults.set(true, forKey: "metalHUD")
+        #expect(!LaunchOptions.initialMetalHUD(in: defaults))
+    }
+
+    @Test(arguments: [true, false])
+    func overlayFollowsTheSessionToggle(enabled: Bool) {
+        var environment = ["MTL_HUD_ENABLED": "1"]
+        let options = LaunchOptions(extraEnvironment: "MTL_HUD_ENABLED=\(enabled ? 0 : 1);A=1")
+        let extras = options.apply(to: &environment, metalHUD: enabled)
+        #expect(environment["MTL_HUD_ENABLED"] == (enabled ? "1" : nil))
+        #expect(extras == ["A=1"])
+    }
+
     // MARK: - Wine's debug channels
 
     @Test func quietByDefault() {
@@ -93,13 +112,13 @@ struct LaunchOptionsTests {
     /// Someone overriding what the launcher chose for itself means it: the
     /// extras go on last, so they win.
     @Test func extrasOverrideWhatTheLauncherSetItself() {
-        var environment = ["WINEDLLOVERRIDES": "d3d9=n,b", "MTL_HUD_ENABLED": "1"]
+        var environment = ["WINEDLLOVERRIDES": "d3d9=n,b", "WINEPREFIX": "/test/prefix"]
         let options = LaunchOptions(
             wineDebug: "+relay", extraEnvironment: "WINEDLLOVERRIDES=d3d9=b;WINEDEBUG=+seh")
         let extras = options.apply(to: &environment)
         #expect(environment["WINEDLLOVERRIDES"] == "d3d9=b")
         #expect(environment["WINEDEBUG"] == "+seh")
-        #expect(environment["MTL_HUD_ENABLED"] == "1")
+        #expect(environment["WINEPREFIX"] == "/test/prefix")
         #expect(extras == ["WINEDEBUG=+seh", "WINEDLLOVERRIDES=d3d9=b"])
     }
 }

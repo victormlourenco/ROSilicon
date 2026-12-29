@@ -54,6 +54,8 @@
 "menu.x87_backend.disabled" = "Ninguna (Rosetta estándar)";
 "menu.command_shortcuts" = "Usar ⌘ para los atajos del juego";
 "help.command_shortcuts" = "Envía ⌘A/C/V/X/Z al juego como atajos con Alt en lugar de comandos de edición del Mac. Usa Control para editar texto. Se aplica al volver a iniciar el juego; desactívalo para restaurar los comandos de edición del Mac.";
+"menu.native_fullscreen" = "Permitir pantalla completa de macOS en modo ventana";
+"help.native_fullscreen" = "Mantén Ragnarok en modo ventana. La próxima vez que abras el juego, haz clic en el botón verde para ajustarlo a la pantalla en su propio espacio.";
 "menu.function_keys" = "Usar F1–F12 como teclas de función en el juego";
 "help.function_keys" = "Mientras el juego está abierto, la fila superior envía F1–F12 para las barras de atajos en lugar del brillo, el volumen y lo demás; mantén fn para esos. Es el mismo ajuste de todo el Mac que hay en Ajustes del Sistema, tomado prestado mientras haya un cliente abierto y devuelto en cuanto se cierra el último.";
 "menu.discord_presence" = "Mostrar la actividad del juego en Discord";
@@ -186,6 +188,8 @@
 "log.x87_needs_macos" = "La traducción x87 acelerada necesita macOS %d o posterior: el código x87 del cliente se ejecuta con Rosetta estándar, más lentamente.";
 "log.command_shortcuts_on" = "Atajos del juego con Command activados: menú Edición del Mac desactivado para Ragexe.exe.";
 "log.command_shortcuts_off" = "Atajos del juego con Command desactivados: comandos de edición del Mac restaurados para Ragexe.exe.";
+"log.native_fullscreen_on" = "Pantalla completa de macOS activada para Ragexe.exe en modo ventana.";
+"log.native_fullscreen_off" = "Pantalla completa de macOS desactivada para Ragexe.exe en modo ventana.";
 "log.function_keys_standard" = "Teclas de función: F1–F12 para el juego, se restaurarán al cerrarlo";
 "log.function_keys_restored" = "Teclas de función: de vuelta al ajuste propio del Mac";
 "log.function_keys_not_restored" = "Teclas de función: no se pudieron restaurar — revisa Ajustes del Sistema › Teclado";

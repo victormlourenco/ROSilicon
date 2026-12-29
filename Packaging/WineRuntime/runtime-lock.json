@@ -1,6 +1,7 @@
 {
   "schemaVersion": 1,
-  "runtimeRevision": 22,
+  "runtimeRevision": 23,
+  "features": ["ForceNativeFullscreen", "RagnarokDockBundles", "DedicatedFullscreenRestore", "KeepFullscreenVisible"],
   "wine": {
     "version": "11.23",
     "repository": "https://github.com/WineAndAqua/wine.git",

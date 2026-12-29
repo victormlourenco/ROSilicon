@@ -51,13 +51,12 @@ enum WineTool: Sendable {
 struct GameRunner: Sendable {
     let paths: Paths
     let reporter: Reporter
-    /// Draws Metal's frame-rate overlay on top of the client. Off unless
-    /// someone turned it on in the menu; quitting never needs it.
+    /// The frame-rate overlay requested for this game launch.
     var metalHUD = false
     /// Wine's debug channels and any extra variables set from the menu.
     /// Untouched by default, which is the launcher's own quiet environment.
     var options = LaunchOptions()
-    var keyboard = GameKeyboardSettings()
+    var macDriver = GameMacDriverSettings()
     /// The x87 hook 32-bit programs run under, for the game and Wine's tools
     /// alike. x87sidecar unless someone chose otherwise in the menu.
     var x87 = X87Backend.default
@@ -164,13 +163,6 @@ struct GameRunner: Sendable {
             environment["DXVK_ASYNC"] = "1"
             await reporter.log(Strings.logVulkanDriver(driver.label))
         }
-        // Whichever backend ran, the last hop is Metal — DXVK through a
-        // Vulkan driver, ROMetal straight onto it — so the overlay Metal
-        // itself draws is the one that shows the frame rate of the client.
-        if metalHUD {
-            environment["MTL_HUD_ENABLED"] = "1"
-            await reporter.log(Strings.logMetalHUD)
-        }
         // Anything but the default is said: rosettax87_jit's before the
         // password prompt appears, so it does not come out of nowhere, and no
         // hook at all so a slow game says why.
@@ -187,7 +179,7 @@ struct GameRunner: Sendable {
         }
         await applyOptions(to: &environment)
 
-        try await keyboard.apply(wine: paths.wine, environment: environment, reporter: reporter)
+        try await macDriver.apply(wine: paths.wine, environment: environment, reporter: reporter)
 
         await reporter.step(Strings.stepRunning)
         await reporter.log(Strings.logLaunching)
@@ -202,11 +194,10 @@ struct GameRunner: Sendable {
         await reporter.log(Strings.logExitedNormally)
     }
 
-    /// Sets Wine's debug channels and the extra variables, last so they take
-    /// precedence over everything the launcher chose itself. What is not the
-    /// default gets logged, so a run started with unusual settings says so.
+    /// Apply the session's Metal overlay and Wine environment before launch.
     private func applyOptions(to environment: inout [String: String]) async {
-        let extras = options.apply(to: &environment)
+        let extras = options.apply(to: &environment, metalHUD: metalHUD)
+        if metalHUD { await reporter.log(Strings.logMetalHUD) }
         if options.wineDebugValue != LaunchOptions.defaultWineDebug {
             await reporter.log(Strings.logWineDebug(options.wineDebugValue))
         }

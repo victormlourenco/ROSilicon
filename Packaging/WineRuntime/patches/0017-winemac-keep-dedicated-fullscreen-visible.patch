@@ -1,0 +1,201 @@
+diff --git a/dlls/win32u/window.c b/dlls/win32u/window.c
+index 557b8b9..a0c101f 100644
+--- a/dlls/win32u/window.c
++++ b/dlls/win32u/window.c
+@@ -28,6 +28,7 @@
+ #include "ntstatus.h"
+ #include "ntgdi_private.h"
+ #include "ntuser_private.h"
++#include "wine/rosilicon_fullscreen.h"
+ #include "wine/opengl_driver.h"
+ #include "wine/server.h"
+ #include "wine/debug.h"
+@@ -5037,6 +5038,14 @@ static BOOL show_window( HWND hwnd, INT cmd )
+         swp |= SWP_NOACTIVATE | SWP_NOZORDER;
+         /* fall through */
+     case SW_SHOWMINIMIZED:
++#ifdef __APPLE__
++        /* Ask before window_min_maximize changes WS_MINIMIZE, focus and the
++         * client rect. Deferring just the native animation is too late. */
++        if (rosilicon_minimize_candidate( style, cmd ) &&
++            user_driver->pWindowMessage( hwnd, WM_ROSILICON_KEEP_FULLSCREEN,
++                                         get_active_window() == hwnd && NtUserGetForegroundWindow() == hwnd, 0 ))
++            goto done;
++#endif
+         swp |= SWP_SHOWWINDOW | SWP_FRAMECHANGED;
+         swp |= window_min_maximize( hwnd, cmd, &newPos );
+         if ((style & WS_MINIMIZE) && was_visible) goto done;
+diff --git a/dlls/winemac.drv/cocoa_app.m b/dlls/winemac.drv/cocoa_app.m
+index aab8273..a794c1b 100644
+--- a/dlls/winemac.drv/cocoa_app.m
++++ b/dlls/winemac.drv/cocoa_app.m
+@@ -1471,6 +1471,12 @@ - (BOOL) isDedicatedFullscreenWindow:(WineWindow*)window
+                                         window, [self areDisplaysCaptured]) != nil;
+     }
+
++    - (BOOL) keepFullscreenWindow:(WineWindow*)window foreground:(BOOL)foreground
++    {
++        return [self isDedicatedFullscreenWindow:window] &&
++               fullscreen_switch_in_progress(window, fullscreenSwitchTarget, NSApp, foreground);
++    }
++
+     - (BOOL) deferMinimizeForWindow:(WineWindow*)window
+     {
+         return window == fullscreenSwitchTarget && fullscreen_game_window(window);
+@@ -2662,6 +2668,17 @@ void OnMainThreadAsync(dispatch_block_t block)
+
+ @end
+
++/* Called by the HWND owner without holding the driver window mutex. */
++bool macdrv_keep_fullscreen_on_switch(WineWindow *window, bool foreground)
++{
++    __block BOOL keep = NO;
++    if (!window) return false;
++    OnMainThread(^{
++        keep = [[WineApplicationController sharedController] keepFullscreenWindow:window foreground:foreground];
++    });
++    return keep;
++}
++
+ /***********************************************************************
+  *              macdrv_get_input_source_info
+  *
+diff --git a/dlls/winemac.drv/cocoa_restore.h b/dlls/winemac.drv/cocoa_restore.h
+index 0c983d9..894a9c0 100644
+--- a/dlls/winemac.drv/cocoa_restore.h
++++ b/dlls/winemac.drv/cocoa_restore.h
+@@ -30,6 +30,15 @@ static inline WineWindow *fullscreen_switch_target(NSString *bundle, NSWindow *k
+     return nil;
+ }
+
++/* Cocoa and the Wine foreground queue can change in either order. A
++ * minimize from the focused game, outside a switch, is still intentional. */
++static inline BOOL fullscreen_switch_in_progress(WineWindow *window, WineWindow *pending,
++                                                  NSApplication *app, BOOL foreground)
++{
++    return window == pending || ![app isActive] || [app isHidden] ||
++           ![window isKeyWindow] || !foreground;
++}
++
+ /* Activation and unhiding can arrive in either order. Consume the target
+  * before sending any messages that can reenter the application delegate. */
+ static inline BOOL restore_fullscreen_game(WineWindow **pending, NSApplication *app)
+@@ -46,11 +55,15 @@ static inline BOOL restore_fullscreen_game(WineWindow **pending, NSApplication *
+         [window deminiaturize:nil]; /* windowDidDeminiaturize posts the Win32 restore. */
+     else if ([window isVisible])
+     {
+-        /* The Cocoa window can still be visible while its HWND is iconic.
+-         * The event runs on its owning thread and checks WS_MINIMIZE again. */
+-        [window postDidUnminimizeEvent];
++        /* Only a genuinely iconic HWND needs SC_RESTORE. The common path
++         * kept its client area and needs at most a foreground handoff. */
++        BOOL minimized = [window isWin32Minimized];
++        if (minimized)
++            [window postDidUnminimizeEvent];
+         if (![window isKeyWindow])
+             [window makeKeyAndOrderFront:nil];
++        else if (!minimized)
++            [window resumeFullscreenFocus];
+     }
+     return YES;
+ }
+diff --git a/dlls/winemac.drv/cocoa_window.h b/dlls/winemac.drv/cocoa_window.h
+index bcbaf05..3d706cd 100644
+--- a/dlls/winemac.drv/cocoa_window.h
++++ b/dlls/winemac.drv/cocoa_window.h
+@@ -106,6 +106,8 @@
+
+     - (void) postKeyEvent:(NSEvent *)theEvent;
+     - (void) postBroughtForwardEvent;
++    - (BOOL) isWin32Minimized;
++    - (void) resumeFullscreenFocus;
+     - (void) postDidUnminimizeEvent;
+     - (BOOL) wouldBeVisible;
+
+diff --git a/dlls/winemac.drv/cocoa_window.m b/dlls/winemac.drv/cocoa_window.m
+index c405214..cad37c5 100644
+--- a/dlls/winemac.drv/cocoa_window.m
++++ b/dlls/winemac.drv/cocoa_window.m
+@@ -1147,6 +1147,17 @@ - (NSInteger) minimumLevelForActive:(BOOL)active
+         return level;
+     }
+
++    - (BOOL) isWin32Minimized
++    {
++        return (NtUserGetWindowLongW(hwnd, GWL_STYLE) & WS_MINIMIZE) != 0;
++    }
++
++    - (void) resumeFullscreenFocus
++    {
++        if (hwnd && NtUserGetForegroundWindow() != hwnd)
++            [[WineApplicationController sharedController] windowGotFocus:self];
++    }
++
+     - (void) postDidUnminimizeEvent
+     {
+         macdrv_event* event;
+diff --git a/dlls/winemac.drv/macdrv_cocoa.h b/dlls/winemac.drv/macdrv_cocoa.h
+index bdfaf7e..47ccd6c 100644
+--- a/dlls/winemac.drv/macdrv_cocoa.h
++++ b/dlls/winemac.drv/macdrv_cocoa.h
+@@ -213,6 +213,7 @@ extern void macdrv_beep(void);
+ extern void macdrv_set_application_icon(CFArrayRef images);
+ extern void macdrv_quit_reply(int reply);
+ extern bool macdrv_using_input_method(void);
++extern bool macdrv_keep_fullscreen_on_switch(WineWindow *window, bool foreground);
+ extern void macdrv_set_mouse_capture_window(WineWindow *window);
+ extern void macdrv_set_cocoa_retina_mode(bool new_mode);
+
+diff --git a/dlls/winemac.drv/window.c b/dlls/winemac.drv/window.c
+index 356921b..fb3fc95 100644
+--- a/dlls/winemac.drv/window.c
++++ b/dlls/winemac.drv/window.c
+@@ -27,6 +27,7 @@
+
+ #include "config.h"
+ #include "macdrv.h"
++#include "wine/rosilicon_fullscreen.h"
+
+ #include <IOKit/pwr_mgt/IOPMLib.h>
+
+@@ -1567,6 +1568,8 @@ LRESULT macdrv_WindowMessage(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
+
+     switch(msg)
+     {
++    case WM_ROSILICON_KEEP_FULLSCREEN:
++        return macdrv_keep_fullscreen_on_switch(macdrv_get_cocoa_window(hwnd, TRUE), wp != 0);
+     case WM_MACDRV_SET_WIN_REGION:
+         if ((data = get_win_data(hwnd)))
+         {
+diff --git a/include/wine/rosilicon_fullscreen.h b/include/wine/rosilicon_fullscreen.h
+new file mode 100644
+index 0000000..8f19dd7
+--- /dev/null
++++ b/include/wine/rosilicon_fullscreen.h
+@@ -0,0 +1,14 @@
++/* Private win32u -> winemac query. Keep the existing user driver ABI. */
++#ifndef __WINE_ROSILICON_FULLSCREEN_H
++#define __WINE_ROSILICON_FULLSCREEN_H
++
++#define WM_ROSILICON_KEEP_FULLSCREEN (WM_WINE_LAST_DRIVER_MSG - 1)
++
++static inline int rosilicon_minimize_candidate( unsigned int style, int cmd )
++{
++    return (cmd == SW_MINIMIZE || cmd == SW_SHOWMINIMIZED || cmd == SW_SHOWMINNOACTIVE) &&
++           (style & (WS_VISIBLE | WS_POPUP | WS_CHILD | WS_CAPTION | WS_MINIMIZE)) ==
++           (WS_VISIBLE | WS_POPUP);
++}
++
++#endif
+diff --git a/include/Makefile.in b/include/Makefile.in
+index 01faeee..166ef34 100644
+--- a/include/Makefile.in
++++ b/include/Makefile.in
+@@ -1144,6 +1144,7 @@ SOURCES = \
+ 	wine/plugplay.idl \
+ 	wine/rbtree.h \
+ 	wine/rosilicon_dock.h \
++	wine/rosilicon_fullscreen.h \
+ 	wine/schrpc.idl \
+ 	wine/server.h \
+ 	wine/server_protocol.h \

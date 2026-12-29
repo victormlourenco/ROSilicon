@@ -57,6 +57,8 @@
 "menu.x87_backend.disabled" = "None (Stock Rosetta)";
 "menu.command_shortcuts" = "Use ⌘ for Game Shortcuts";
 "help.command_shortcuts" = "Pass ⌘A/C/V/X/Z to the game as Alt shortcuts instead of Mac editing commands. Use Control for text editing. Applies on the next game launch; turn off to restore Mac editing commands.";
+"menu.native_fullscreen" = "Allow macOS Full Screen in Windowed Mode";
+"help.native_fullscreen" = "Keep Ragnarok in windowed mode. On the next launch, click the green button to scale the game to fit its own Space.";
 "menu.function_keys" = "Use F1–F12 as Function Keys in Game";
 "help.function_keys" = "While the game runs, the top row sends F1–F12 for the hotkey bars instead of brightness, volume and the rest; hold fn for those. This is the same Mac-wide setting System Settings has, borrowed for as long as a client is open and put back the moment the last one closes.";
 "menu.discord_presence" = "Show Game Activity in Discord";
@@ -189,6 +191,8 @@
 "log.x87_needs_macos" = "Accelerated x87 translation needs macOS %d or later: the client's x87 code runs under stock Rosetta, more slowly.";
 "log.command_shortcuts_on" = "Game Command shortcuts on: the Mac Edit menu is disabled for Ragexe.exe.";
 "log.command_shortcuts_off" = "Game Command shortcuts off: Mac editing commands restored for Ragexe.exe.";
+"log.native_fullscreen_on" = "Enabled native full screen for windowed Ragexe.exe.";
+"log.native_fullscreen_off" = "Disabled native full screen for windowed Ragexe.exe.";
 "log.function_keys_standard" = "Function keys: F1–F12 for the game, restored when it closes";
 "log.function_keys_restored" = "Function keys: back to the Mac's own setting";
 "log.function_keys_not_restored" = "Function keys: could not be put back — check System Settings › Keyboard";

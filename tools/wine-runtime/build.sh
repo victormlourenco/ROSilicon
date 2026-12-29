@@ -186,6 +186,9 @@ configure_environment=(
   FREETYPE_LIBS="-lfreetype"
   GNUTLS_CFLAGS="$(pkg-config --cflags gnutls)"
   GNUTLS_LIBS="-lgnutls"
+  # The macOS 27 SDK links pipe2 even for a macOS 14 deployment target.
+  # Wine calls it unconditionally. Use its pipe + fcntl path on all hosts.
+  ac_cv_func_pipe2=no
   # Named rather than probed, since the base need not carry the loader yet.
   # The runtime links this name to the Khronos loader in
   # lib/wine/x86_64-unix; see assemble.sh.
@@ -210,7 +213,10 @@ cp "$build_root/tools/wine/wine" "$preserve_root/wine-wrapper"
 cp "$build_root/loader/wine" "$preserve_root/wine-loader"
 cp "$build_root/dlls/ntdll/ntdll.so" "$preserve_root/ntdll.so"
 
-arch -x86_64 /usr/bin/make -C "$build_root" install-lib INSTALL_PROGRAM_FLAGS=--strip
+# Wine's installer passes STRIP to the Mach-O tools and Unix modules only.
+# Plain strip tries to remove their dynamic symbols and reports errors that
+# the installer ignores. Keep those symbols and drop only debug information.
+arch -x86_64 /usr/bin/make -C "$build_root" install-lib INSTALL_PROGRAM_FLAGS=--strip STRIP="strip -S"
 install -m 755 "$preserve_root/wine-wrapper" "$install_root/bin/wine"
 install -m 755 "$preserve_root/wine-loader" "$install_root/lib/wine/x86_64-unix/wine"
 install -m 755 "$preserve_root/ntdll.so" "$install_root/lib/wine/x86_64-unix/ntdll.so"

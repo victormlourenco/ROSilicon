@@ -1,0 +1,412 @@
+diff --git a/dlls/winemac.drv/cocoa_app.h b/dlls/winemac.drv/cocoa_app.h
+index 3c4490d..d5cad4d 100644
+--- a/dlls/winemac.drv/cocoa_app.h
++++ b/dlls/winemac.drv/cocoa_app.h
+@@ -50,8 +50,10 @@ enum {
+
+     NSTimeInterval eventTimeAdjustment;
+
+     NSMutableArray* keyWindows;
++    WineWindow* fullscreenSwitchTarget; /* Borrowed until order-out or close. */
++    NSRunningApplication* previousApplication;
+     NSMutableSet* triedWindows;
+
+     TISInputSourceRef lastKeyboardInputSource;
+     TISInputSourceRef lastKeyboardLayoutInputSource;
+@@ -132,8 +134,11 @@ enum {
+     - (NSPoint) flippedMouseLocation:(NSPoint)point;
+
+     - (WineWindow*) frontWineWindow;
+     - (BOOL) isAnyWineWindowVisible;
++    - (void) rememberFullscreenWindow:(NSWindow*)window;
++    - (BOOL) isDedicatedFullscreenWindow:(WineWindow*)window;
++    - (BOOL) deferMinimizeForWindow:(WineWindow*)window;
+     - (void) adjustWindowLevels;
+     - (void) updateFullscreenWindows;
+     - (void) refreshCursorClipForWindow:(WineWindow*)window;
+
+diff --git a/dlls/winemac.drv/cocoa_app.m b/dlls/winemac.drv/cocoa_app.m
+index e8fe0d1..aab8273 100644
+--- a/dlls/winemac.drv/cocoa_app.m
++++ b/dlls/winemac.drv/cocoa_app.m
+@@ -25,8 +25,9 @@
+ #import "cocoa_cursorclipping.h"
+ #import "cocoa_event.h"
+ #import "cocoa_window.h"
+ #import "cocoa_fullscreen.h"
++#import "cocoa_restore.h"
+
+ #pragma GCC diagnostic ignored "-Wdeclaration-after-statement"
+
+ WINE_DEFAULT_DEBUG_CHANNEL(macdrv);
+@@ -209,8 +210,9 @@ - (void) dealloc
+         [cursorFrames release];
+         [builtCursorFrames release];
+         [latentDisplayModes release];
+         [originalDisplayModes release];
++        [previousApplication release];
+         [keyWindows release];
+         [eventQueues release];
+         [eventQueuesLock release];
+         if (requestsManipQueue) dispatch_release(requestsManipQueue);
+@@ -697,9 +699,13 @@ - (void) adjustWindowLevels:(BOOL)active
+             WineWindow* window = (WineWindow*)obj;
+             NSInteger origLevel = [window level];
+             NSInteger newLevel = [window minimumLevelForActive:active];
+
+-            if (window.floating)
++            /* A topmost game must also fall back to normal window level
++             * when inactive, even after the desktop mode changes. */
++            if (!active && window == fullscreenSwitchTarget)
++                newLevel = NSNormalWindowLevel;
++            else if (window.floating)
+             {
+                 if (minFloatingLevel <= maxNonfloatingLevel)
+                     minFloatingLevel = maxNonfloatingLevel + 1;
+                 if (newLevel < minFloatingLevel)
+@@ -1216,31 +1222,45 @@ - (void) setApplicationIconFromCGImageArray:(NSArray*)images
+             [NSApp activationPolicy] == NSApplicationActivationPolicyRegular)
+             [NSApp setApplicationIconImage:nsimage];
+     }
+
++    - (void) suspendCapturedDisplays
++    {
++        if ([originalDisplayModes count] || displaysCapturedForFullscreen)
++        {
++            NSNumber* displayID;
++            for (displayID in originalDisplayModes)
++            {
++                CGDisplayModeRef mode = CGDisplayCopyDisplayMode([displayID unsignedIntValue]);
++                if (!mode) continue;
++                [latentDisplayModes setObject:(id)mode forKey:displayID];
++                CGDisplayModeRelease(mode);
++            }
++
++            CGRestorePermanentDisplayConfiguration();
++            CGReleaseAllDisplays();
++            [originalDisplayModes removeAllObjects];
++            displaysCapturedForFullscreen = FALSE;
++        }
++    }
++
+     - (void) handleCommandTab
+     {
+         if ([NSApp isActive])
+         {
+             NSRunningApplication* thisApp = [NSRunningApplication currentApplication];
+             NSRunningApplication* app;
+             NSRunningApplication* otherValidApp = nil;
+
+-            if ([originalDisplayModes count] || displaysCapturedForFullscreen)
+-            {
+-                NSNumber* displayID;
+-                for (displayID in originalDisplayModes)
+-                {
+-                    CGDisplayModeRef mode = CGDisplayCopyDisplayMode([displayID unsignedIntValue]);
+-                    [latentDisplayModes setObject:(id)mode forKey:displayID];
+-                    CGDisplayModeRelease(mode);
+-                }
++            [self rememberFullscreenWindow:[NSApp keyWindow] ?: [keyWindows firstObject]];
++            [self suspendCapturedDisplays];
+
+-                CGRestorePermanentDisplayConfiguration();
+-                CGReleaseAllDisplays();
+-                [originalDisplayModes removeAllObjects];
+-                displaysCapturedForFullscreen = FALSE;
+-            }
++            /* Wine normally hides the entire app for a captured Command-Tab.
++             * Keep the game discoverable in window switchers by handing back
++             * activation to the previous app when it is still available. */
++            if (fullscreenSwitchTarget && previousApplication && !previousApplication.terminated &&
++                !previousApplication.hidden && [previousApplication activateWithOptions:0])
++                return;
+
+             for (app in [[NSWorkspace sharedWorkspace] runningApplications])
+             {
+                 if (![app isEqual:thisApp] && !app.terminated &&
+@@ -1432,10 +1452,36 @@ - (void) window:(WineWindow*)window isBeingDragged:(BOOL)dragged
+         else
+             [windowsBeingDragged removeObject:window];
+     }
+
++    - (void) rememberFullscreenWindow:(NSWindow*)window
++    {
++        WineWindow *target = fullscreen_switch_target([[NSBundle mainBundle] bundleIdentifier],
++                                                       window, [self areDisplaysCaptured]);
++        if (!target) return;
++        fullscreenSwitchTarget = target;
++        /* A second switch can precede delivery of the first restore. */
++        [target.queue discardEventsMatchingMask:event_mask_for_type(WINDOW_DID_UNMINIMIZE)
++                                      forWindow:target];
++    }
++
++    - (BOOL) isDedicatedFullscreenWindow:(WineWindow*)window
++    {
++        if (window == fullscreenSwitchTarget) return fullscreen_game_window(window);
++        return fullscreen_switch_target([[NSBundle mainBundle] bundleIdentifier],
++                                        window, [self areDisplaysCaptured]) != nil;
++    }
++
++    - (BOOL) deferMinimizeForWindow:(WineWindow*)window
++    {
++        return window == fullscreenSwitchTarget && fullscreen_game_window(window);
++    }
++
+     - (void) windowWillOrderOut:(WineWindow*)window
+     {
++        if (window == fullscreenSwitchTarget)
++            fullscreenSwitchTarget = nil;
++
+         if ([windowsBeingDragged containsObject:window])
+         {
+             [self window:window isBeingDragged:NO];
+
+@@ -2032,8 +2078,18 @@ - (void) didSendEvent:(NSEvent*)anEvent
+             }
+         }
+     }
+
++    - (void) rememberPreviousApplication:(NSRunningApplication*)app
++    {
++        if (app && app != previousApplication && app.activationPolicy == NSApplicationActivationPolicyRegular &&
++            ![app isEqual:[NSRunningApplication currentApplication]])
++        {
++            [previousApplication release];
++            previousApplication = [app retain];
++        }
++    }
++
+     - (void) setupObservations
+     {
+         NSNotificationCenter* nc = [NSNotificationCenter defaultCenter];
+         NSNotificationCenter* wsnc = [[NSWorkspace sharedWorkspace] notificationCenter];
+@@ -2045,8 +2101,11 @@ - (void) setupObservations
+                     usingBlock:^(NSNotification *note){
+             NSWindow* window = [note object];
+             [keyWindows removeObjectIdenticalTo:window];
+             [keyWindows insertObject:window atIndex:0];
++            /* A switcher overlay can also return key focus without changing apps. */
++            if (window == fullscreenSwitchTarget && ![latentDisplayModes count])
++                [self restoreDedicatedFullscreen];
+             // CrossOver Hack 10912: Mac Edit menu
+             [self changeEditMenuKeyEquivalentsForWindow:window];
+         }];
+
+@@ -2065,8 +2124,10 @@ - (void) setupObservations
+             NSWindow* window = [note object];
+             if ([window isKindOfClass:[WineWindow class]] && [(WineWindow*)window isFakingClose])
+                 return;
+             [keyWindows removeObjectIdenticalTo:window];
++            if (window == fullscreenSwitchTarget)
++                fullscreenSwitchTarget = nil;
+             if (window == lastTargetWindow)
+                 lastTargetWindow = nil;
+             if (window == self.mouseCaptureWindow)
+                 self.mouseCaptureWindow = nil;
+@@ -2105,8 +2166,19 @@ - (void) setupObservations
+         /* The above notification isn't sent unless the NSTextInputContext
+            class has initialized itself.  Poke it. */
+         [NSTextInputContext self];
+
++        if ([[[NSBundle mainBundle] bundleIdentifier] isEqualToString:@"com.rosilicon.wine.game"])
++        {
++            [self rememberPreviousApplication:[[NSWorkspace sharedWorkspace] frontmostApplication]];
++            [wsnc addObserverForName:NSWorkspaceDidActivateApplicationNotification
++                              object:nil
++                               queue:[NSOperationQueue mainQueue]
++                          usingBlock:^(NSNotification *note){
++                [self rememberPreviousApplication:note.userInfo[NSWorkspaceApplicationKey]];
++            }];
++        }
++
+         [wsnc addObserver:self
+                  selector:@selector(activeSpaceDidChange)
+                      name:NSWorkspaceActiveSpaceDidChangeNotification
+                    object:nil];
+@@ -2310,8 +2382,13 @@ - (void) releaseMouseCapture
+             macdrv_release_event(event);
+         }
+     }
+
++    - (BOOL) restoreDedicatedFullscreen
++    {
++        return restore_fullscreen_game(&fullscreenSwitchTarget, NSApp);
++    }
++
+     - (void) unminimizeWindowIfNoneVisible
+     {
+         WineWindow *bestOption = nil;
+
+@@ -2406,9 +2483,9 @@ - (void)applicationDidBecomeActive:(NSNotification *)notification
+
+         [self updateFullscreenWindows];
+         [self adjustWindowLevels:YES];
+
+-        if (beenActive)
++        if (beenActive && ![self restoreDedicatedFullscreen])
+             [self unminimizeWindowIfNoneVisible];
+         beenActive = TRUE;
+
+         // If a Wine process terminates abruptly while it has the display captured
+@@ -2439,8 +2516,11 @@ - (void)applicationDidResignActive:(NSNotification *)notification
+     {
+         HWND foreground = NtUserGetForegroundWindow();
+         WineWindow* window;
+
++        if (fullscreenSwitchTarget)
++            [self suspendCapturedDisplays];
++
+         NtUserClipCursor(NULL);
+
+         for (window in [NSApp windows])
+         {
+@@ -2458,8 +2538,9 @@ - (void)applicationDidResignActive:(NSNotification *)notification
+
+     - (void) applicationDidUnhide:(NSNotification*)aNotification
+     {
+         [self adjustWindowLevels];
++        [self restoreDedicatedFullscreen];
+     }
+
+     - (BOOL) applicationShouldHandleReopen:(NSApplication*)theApplication hasVisibleWindows:(BOOL)flag
+     {
+@@ -2518,8 +2599,9 @@ - (void)applicationWillBecomeActive:(NSNotification *)notification
+     }
+
+     - (void)applicationWillResignActive:(NSNotification *)notification
+     {
++        [self rememberFullscreenWindow:[NSApp keyWindow] ?: [keyWindows firstObject]];
+         [self adjustWindowLevels:NO];
+     }
+
+ /***********************************************************************
+diff --git a/dlls/winemac.drv/cocoa_restore.h b/dlls/winemac.drv/cocoa_restore.h
+new file mode 100644
+index 0000000..0c983d9
+--- /dev/null
++++ b/dlls/winemac.drv/cocoa_restore.h
+@@ -0,0 +1,58 @@
++/* Identify dedicated fullscreen before the desktop mode is restored
++ * and the window no longer covers the screen. Only the named
++ * Ragexe loader should opt into this behavior. All calls run on the main thread.
++ */
++#ifndef __WINE_MACDRV_COCOA_RESTORE_H
++#define __WINE_MACDRV_COCOA_RESTORE_H
++
++static inline BOOL fullscreen_game_window(WineWindow *window)
++{
++    return !window.fixedFullscreen && !window.disabled && !window.noForeground &&
++           !window.preventsAppActivation && ![window parentWindow] &&
++           !([window styleMask] & (NSWindowStyleMaskTitled | NSWindowStyleMaskFullScreen |
++                                   NSWindowStyleMaskUtilityWindow)) &&
++           ![window isExcludedFromWindowsMenu] && [window presentsVisibleContent];
++}
++
++static inline WineWindow *fullscreen_switch_target(NSString *bundle, NSWindow *key, BOOL captured)
++{
++    WineWindow *window = (WineWindow *)key;
++
++    if (![bundle isEqualToString:@"com.rosilicon.wine.game"] ||
++        ![window isKindOfClass:[WineWindow class]] || !fullscreen_game_window(window) ||
++        ![window wouldBeVisible] || [window isMiniaturized])
++        return nil;
++
++    if (window.fullscreen || captured) return window;
++    /* A borderless client can cover the usable screen below a camera housing. */
++    if ([window screen] && NSContainsRect([window frame], [[window screen] visibleFrame]))
++        return window;
++    return nil;
++}
++
++/* Activation and unhiding can arrive in either order. Consume the target
++ * before sending any messages that can reenter the application delegate. */
++static inline BOOL restore_fullscreen_game(WineWindow **pending, NSApplication *app)
++{
++    WineWindow *window = *pending;
++
++    if (!window) return NO;
++    if (![app isActive] || [app isHidden]) return YES;
++    *pending = nil;
++    if (!fullscreen_game_window(window) || ([app modalWindow] && [app modalWindow] != window))
++        return YES;
++
++    if ([window isMiniaturized])
++        [window deminiaturize:nil]; /* windowDidDeminiaturize posts the Win32 restore. */
++    else if ([window isVisible])
++    {
++        /* The Cocoa window can still be visible while its HWND is iconic.
++         * The event runs on its owning thread and checks WS_MINIMIZE again. */
++        [window postDidUnminimizeEvent];
++        if (![window isKeyWindow])
++            [window makeKeyAndOrderFront:nil];
++    }
++    return YES;
++}
++
++#endif
+diff --git a/dlls/winemac.drv/cocoa_window.h b/dlls/winemac.drv/cocoa_window.h
+index af0061e..bcbaf05 100644
+--- a/dlls/winemac.drv/cocoa_window.h
++++ b/dlls/winemac.drv/cocoa_window.h
+@@ -105,8 +105,10 @@
+     - (void) updateFullscreen;
+
+     - (void) postKeyEvent:(NSEvent *)theEvent;
+     - (void) postBroughtForwardEvent;
++    - (void) postDidUnminimizeEvent;
++    - (BOOL) wouldBeVisible;
+
+     - (WineWindow*) ancestorWineWindow;
+
+     - (void) updateForCursorClipping;
+diff --git a/dlls/winemac.drv/cocoa_window.m b/dlls/winemac.drv/cocoa_window.m
+index 4112d3c..c405214 100644
+--- a/dlls/winemac.drv/cocoa_window.m
++++ b/dlls/winemac.drv/cocoa_window.m
+@@ -1212,9 +1212,16 @@ - (void) setMacDrvState:(const struct macdrv_window_state*)state
+         {
+             macdrv_event_mask discard = event_mask_for_type(WINDOW_DID_UNMINIMIZE);
+
+             pendingMinimize = FALSE;
+-            if (state->minimized && ![self isMiniaturized])
++            if (state->minimized && ![self isMiniaturized] &&
++                [[WineApplicationController sharedController] deferMinimizeForWindow:self])
++            {
++                /* Ragexe minimizes its HWND on focus loss. Leave its panel
++                 * available to window switchers at Wine's inactive level. */
++                discard |= event_mask_for_type(WINDOW_BROUGHT_FORWARD);
++            }
++            else if (state->minimized && ![self isMiniaturized])
+             {
+                 if ([self wouldBeVisible])
+                 {
+                     if (([self styleMask] & NSWindowStyleMaskFullScreen) || stage_manager_enabled())
+@@ -2274,8 +2281,17 @@ - (void) checkEmptyShaped
+
+     /*
+      * ---------- NSWindow method overrides ----------
+      */
++    /* The borderless game is the app's main window. Reporting an auxiliary
++     * NSPanel subrole can exclude it from accessibility-based switchers. */
++    - (NSAccessibilitySubrole) accessibilitySubrole
++    {
++        if ([[WineApplicationController sharedController] isDedicatedFullscreenWindow:self])
++            return NSAccessibilityStandardWindowSubrole;
++        return [super accessibilitySubrole];
++    }
++
+     - (BOOL) canBecomeKeyWindow
+     {
+         if (causing_becomeKeyWindow == self) return YES;
+         if (self.disabled || self.noForeground) return NO;
+@@ -2906,8 +2922,10 @@ - (void)windowDidMove:(NSNotification *)notification
+     - (void)windowDidResignKey:(NSNotification *)notification
+     {
+         if (causing_becomeKeyWindow) return;
+
++        /* A switcher can take key focus before the application resigns. */
++        [[WineApplicationController sharedController] rememberFullscreenWindow:self];
+         macdrv_window_lost_focus(hwnd);
+     }
+
+     - (void)windowDidResize:(NSNotification *)notification skipSizeMove:(BOOL)skipSizeMove

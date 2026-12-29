@@ -1,0 +1,287 @@
+diff --git a/dlls/ntdll/unix/loader.c b/dlls/ntdll/unix/loader.c
+index 105ef25..7fec695 100644
+--- a/dlls/ntdll/unix/loader.c
++++ b/dlls/ntdll/unix/loader.c
+@@ -91,6 +91,7 @@
+ #include "unix_private.h"
+ #include "msync.h"
+ #include "wine/list.h"
++#include "wine/rosilicon_dock.h"
+ #include "wine/debug.h"
+
+ WINE_DEFAULT_DEBUG_CHANNEL(module);
+@@ -501,14 +502,31 @@ static void preloader_exec( char **argv, WORD machine )
+ }
+
+ /* exec the appropriate wine loader for the specified machine */
+-static NTSTATUS loader_exec( char **argv, WORD machine )
++static NTSTATUS loader_exec( char **argv, WORD machine, const UNICODE_STRING *image )
+ {
+     static char noexec[] = "WINELOADERNOEXEC=1";
+
+     putenv( noexec );
+
+-    //if (((argv[1] = get_alternate_wineloader( machine )))) preloader_exec( argv );
+-
++    /* The Dock and window switchers resolve the executable's bundle at
++     * launch. Only a client child needs a named copy of the same loader.
++     * Keep the original PE arguments and the normal x87 launch path. */
++    if (image && image->Buffer && !build_dir)
++    {
++        struct rosilicon_dock dock = {0};
++        char *path;
++        rosilicon_dock_init( &dock, image->Buffer, image->Length / sizeof(WCHAR) );
++        if (dock.name && asprintf( &path, "%s/%s.app/Contents/MacOS/%s", ntdll_dir,
++                                    dock.name, dock.name ) != -1)
++        {
++            if (!access( path, X_OK ))
++            {
++                argv[1] = path;
++                preloader_exec( argv, machine );
++            }
++            free( path );
++        }
++    }
+     argv[1] = strdup( wineloader );
+     preloader_exec( argv, machine );
+     return STATUS_INVALID_IMAGE_FORMAT;
+@@ -520,7 +538,8 @@ static NTSTATUS loader_exec( char **argv, WORD machine )
+  *
+  * argv[0] and argv[1] must be reserved for the preloader and loader respectively.
+  */
+-NTSTATUS exec_wineloader( char **argv, int socketfd, const struct pe_image_info *pe_info )
++NTSTATUS exec_wineloader( char **argv, int socketfd, const struct pe_image_info *pe_info,
++                           const UNICODE_STRING *image )
+ {
+     WORD machine = pe_info->machine;
+     char preloader_reserve[64], socket_env[64];
+@@ -540,7 +559,7 @@ NTSTATUS exec_wineloader( char **argv, int socketfd, const struct pe_image_info
+         putenv( preloader_reserve );
+     }
+
+-    return loader_exec( argv, machine );
++    return loader_exec( argv, machine, image );
+ }
+
+
+@@ -2178,7 +2197,7 @@ static void reexec_loader( int argc, char *argv[], char *extra_arg )
+     /* default to 32-bit loader to support 32-bit prefixes */
+     //if (machine == IMAGE_FILE_MACHINE_AMD64) machine = IMAGE_FILE_MACHINE_I386;
+
+-    loader_exec( new_argv, machine );
++    loader_exec( new_argv, machine, NULL );
+     fatal_error( "could not exec the wine loader\n" );
+ }
+
+diff --git a/dlls/ntdll/unix/process.c b/dlls/ntdll/unix/process.c
+index 1d10948..25aa74b 100644
+--- a/dlls/ntdll/unix/process.c
++++ b/dlls/ntdll/unix/process.c
+@@ -441,7 +441,7 @@ static NTSTATUS spawn_process( const RTL_USER_PROCESS_PARAMETERS *params, int so
+             }
+             argv = build_argv( &params->CommandLine, 2 );
+
+-            exec_wineloader( argv, socketfd, pe_info );
++            exec_wineloader( argv, socketfd, pe_info, &params->ImagePathName );
+             _exit(1);
+         }
+
+diff --git a/dlls/ntdll/unix/unix_private.h b/dlls/ntdll/unix/unix_private.h
+index 636a881..f2784de 100644
+--- a/dlls/ntdll/unix/unix_private.h
++++ b/dlls/ntdll/unix/unix_private.h
+@@ -246,7 +246,8 @@ extern void *create_startup_info( const UNICODE_STRING *nt_image, ULONG process_
+                                   const RTL_USER_PROCESS_PARAMETERS *params,
+                                   const struct pe_image_info *pe_info, DWORD *info_size );
+ extern char *get_alternate_wineloader( WORD machine );
+-extern NTSTATUS exec_wineloader( char **argv, int socketfd, const struct pe_image_info *pe_info );
++extern NTSTATUS exec_wineloader( char **argv, int socketfd, const struct pe_image_info *pe_info,
++                           const UNICODE_STRING *image );
+ extern NTSTATUS load_builtin( struct pe_mapping_info *pe_mapping, USHORT machine,
+                               SECTION_IMAGE_INFORMATION *info, void **module, SIZE_T *size,
+                               ULONG_PTR limit_low, ULONG_PTR limit_high, off_t offset );
+diff --git a/dlls/winemac.drv/cocoa_app.m b/dlls/winemac.drv/cocoa_app.m
+index 6937c81..e8fe0d1 100644
+--- a/dlls/winemac.drv/cocoa_app.m
++++ b/dlls/winemac.drv/cocoa_app.m
+@@ -287,6 +287,7 @@ - (void) transformProcessToForeground:(BOOL)activateIfTransformed
+             NSMenu* mainMenu;
+             NSMenu* submenu;
+             NSString* bundleName;
++            NSString* menuName;
+             NSString* title;
+             NSMenuItem* item;
+
+@@ -327,8 +328,10 @@ - (void) transformProcessToForeground:(BOOL)activateIfTransformed
+             mainMenu = [[[NSMenu alloc] init] autorelease];
+
+             // Application menu
+-            submenu = [[[NSMenu alloc] initWithTitle:WineLocalizedString(STRING_MENU_WINE)] autorelease];
+             bundleName = [[NSBundle mainBundle] objectForInfoDictionaryKey:(NSString*)kCFBundleNameKey];
++            menuName = [[[NSBundle mainBundle] bundleIdentifier] hasPrefix:@"com.rosilicon.wine."] ?
++                       bundleName : WineLocalizedString(STRING_MENU_WINE);
++            submenu = [[[NSMenu alloc] initWithTitle:menuName] autorelease];
+
+             if ([bundleName length])
+                 title = [NSString stringWithFormat:WineLocalizedString(STRING_MENU_ITEM_HIDE_APPNAME), bundleName];
+@@ -354,7 +357,7 @@ - (void) transformProcessToForeground:(BOOL)activateIfTransformed
+             item = [submenu addItemWithTitle:title action:@selector(terminate:) keyEquivalent:@"q"];
+             [item setKeyEquivalentModifierMask:NSEventModifierFlagCommand | NSEventModifierFlagOption];
+             item = [[[NSMenuItem alloc] init] autorelease];
+-            [item setTitle:WineLocalizedString(STRING_MENU_WINE)];
++            [item setTitle:menuName];
+             [item setSubmenu:submenu];
+             [mainMenu addItem:item];
+
+@@ -1208,6 +1211,10 @@ - (void) setApplicationIconFromCGImageArray:(NSArray*)images
+         }
+
+         self.applicationIcon = nsimage;
++        /* The icon callback can also arrive after the first visible window. */
++        if (nsimage && [[[NSBundle mainBundle] bundleIdentifier] hasPrefix:@"com.rosilicon.wine."] &&
++            [NSApp activationPolicy] == NSApplicationActivationPolicyRegular)
++            [NSApp setApplicationIconImage:nsimage];
+     }
+
+     - (void) handleCommandTab
+diff --git a/dlls/winemac.drv/dllmain.c b/dlls/winemac.drv/dllmain.c
+index bbd528d..98257e8 100644
+--- a/dlls/winemac.drv/dllmain.c
++++ b/dlls/winemac.drv/dllmain.c
+@@ -26,12 +26,14 @@
+ #include "macdrv_res.h"
+ #include "shellapi.h"
+ #include "unixlib.h"
++#include "wine/rosilicon_dock.h"
+ #include "wine/debug.h"
+
+ WINE_DEFAULT_DEBUG_CHANNEL(macdrv);
+
+
+ static HMODULE macdrv_module = 0;
++static struct rosilicon_dock dock;
+
+ struct quit_info {
+     HWND               *wins;
+@@ -263,6 +265,20 @@ static NTSTATUS WINAPI macdrv_app_icon(void *arg, ULONG size)
+
+     TRACE("()\n");
+
++    /* Ragexe ships a 16-color placeholder. Borrow the updater's large RO
++     * icon as data only. On failure use Wine's usual resource path. */
++    if (dock.icon_path[0])
++    {
++        HICON icon = NULL;
++        UINT id;
++        if (PrivateExtractIconsW(dock.icon_path, 0, 256, 256, &icon, &id, 1, 0) == 1 && icon)
++        {
++            entries[0].width = entries[0].height = 256;
++            entries[0].icon = HandleToUlong(icon);
++            return NtCallbackReturn(entries, sizeof(entries[0]), 0);
++        }
++    }
++
+     count = 0;
+
+     res_info = NULL;
+@@ -372,7 +388,8 @@ cleanup:
+ static BOOL process_attach(void)
+ {
+     struct init_params params;
+-
++    WCHAR image[MAX_PATH];
++    DWORD len;
+     struct localized_string *str;
+     struct localized_string strings[] = {
+         { .id = STRING_MENU_WINE },
+@@ -396,6 +413,8 @@ static BOOL process_attach(void)
+
+     for (str = strings; str->id; str++)
+         str->len = LoadStringW(macdrv_module, str->id, (WCHAR *)&str->str, 0);
++    len = GetModuleFileNameW(NULL, image, ARRAYSIZE(image));
++    if (len && len < ARRAYSIZE(image)) rosilicon_dock_init(&dock, image, len);
+     params.strings = strings;
+     params.app_icon_callback = (UINT_PTR)macdrv_app_icon;
+     params.app_quit_request_callback = (UINT_PTR)macdrv_app_quit_request;
+diff --git a/include/wine/rosilicon_dock.h b/include/wine/rosilicon_dock.h
+new file mode 100644
+index 0000000..ab977e6
+--- /dev/null
++++ b/include/wine/rosilicon_dock.h
+@@ -0,0 +1,48 @@
++/* Both sides use the full Windows image path, never the command line.
++ * Match only the client directory, including when opened through Z:. */
++struct rosilicon_dock
++{
++    const char *name;
++    WCHAR icon_path[MAX_PATH];
++};
++
++static inline void rosilicon_dock_init(struct rosilicon_dock *dock, const WCHAR *image, size_t len)
++{
++    static const struct { const char *suffix, *name; int use_updater_icon; } roles[] =
++    {
++        { "\\gravity\\ragnarok\\ragnarok.exe", "Patch Client", 0 },
++        { "\\gravity\\ragnarok\\setup.exe", "Ragnarok Setup", 0 },
++        { "\\gravity\\ragnarok\\ragexe.exe", "Ragnarok", 1 }
++    };
++    unsigned int i;
++
++    for (i = 0; i < sizeof(roles) / sizeof(roles[0]); i++)
++    {
++        const char *suffix = roles[i].suffix;
++        size_t j, n = strlen(suffix);
++
++        if (len < n) continue;
++        for (j = 0; j < n; j++)
++        {
++            WCHAR ch = image[len - n + j];
++            if (ch >= 'A' && ch <= 'Z') ch += 'a' - 'A';
++            if (ch == '/') ch = '\\';
++            if (ch != suffix[j]) break;
++        }
++        if (j != n) continue;
++
++        dock->name = roles[i].name;
++        if (roles[i].use_updater_icon)
++        {
++            static const WCHAR updater[] = u"Ragnarok.exe";
++            size_t prefix = len - strlen("ragexe.exe");
++
++            if (prefix <= MAX_PATH - sizeof(updater) / sizeof(WCHAR))
++            {
++                memcpy(dock->icon_path, image, prefix * sizeof(WCHAR));
++                memcpy(dock->icon_path + prefix, updater, sizeof(updater));
++            }
++        }
++        return;
++    }
++}
+diff --git a/loader/main.c b/loader/main.c
+index ca55eb1..67830f7 100644
+--- a/loader/main.c
++++ b/loader/main.c
+@@ -178,6 +178,11 @@ static void *try_dlopen( const char *argv0 )
+ #if defined(__APPLE__) && defined(__aarch64__)
+     else if ((p = remove_tail( dir, "/wine.app/Contents/MacOS" )))
+         path = build_path( p, "ntdll.so" );
++#endif
++#if defined(__APPLE__) && defined(__x86_64__)
++    /* The named client bundles sit beside the normal loader and ntdll. */
++    else if ((p = remove_tail( dir, ".app/Contents/MacOS" )))
++        path = build_path( dir, "../../../ntdll.so" );
+ #endif
+     else
+         path = build_path( dir, "ntdll.so" );
+diff --git a/include/Makefile.in b/include/Makefile.in
+index 793a296..01faeee 100644
+--- a/include/Makefile.in
++++ b/include/Makefile.in
+@@ -1143,6 +1143,7 @@ SOURCES = \
+ 	wine/orpc.idl \
+ 	wine/plugplay.idl \
+ 	wine/rbtree.h \
++	wine/rosilicon_dock.h \
+ 	wine/schrpc.idl \
+ 	wine/server.h \
+ 	wine/server_protocol.h \

@@ -271,6 +271,13 @@ else
     echo "==> no actool; skipping the Liquid Glass icon"
 fi
 
+# Older runtimes launch the plain loader for every Windows process.
+if [[ "$COPY_WINE" == 1 ]] && grep -Fq '"RagnarokDockBundles"' \
+        "$APP/Contents/Resources/Wine/share/wowsilicon/runtime-lock.json"; then
+    echo "==> packaging client apps for the Dock and app switchers"
+    tools/wine-runtime/dock/bundle.sh "$APP/Contents/Resources" "$VERSION"
+fi
+
 # Ad-hoc signature: enough for Gatekeeper to run it locally, and it must not
 # use the hardened runtime — the launcher passes DYLD_LIBRARY_PATH down to Wine.
 echo "==> signing (ad-hoc)"

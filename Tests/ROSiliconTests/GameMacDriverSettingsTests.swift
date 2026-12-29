@@ -3,15 +3,15 @@ import Testing
 @testable import ROSilicon
 
 @Suite(.timeLimit(.minutes(1)))
-struct GameKeyboardSettingsTests {
+struct GameMacDriverSettingsTests {
     @Test func enabledByDefault() throws {
         let suite = "ROSiliconTests.keyboard.\(UUID().uuidString)"
         let defaults = try #require(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
 
-        #expect(GameKeyboardSettings().commandShortcuts)
-        #expect(GameKeyboardSettings.load(from: defaults).commandShortcuts)
-        #expect(defaults.object(forKey: GameKeyboardSettings.preferenceKey) == nil)
+        #expect(GameMacDriverSettings().commandShortcuts)
+        #expect(GameMacDriverSettings.load(from: defaults).commandShortcuts)
+        #expect(defaults.object(forKey: GameMacDriverSettings.shortcutsKey) == nil)
     }
 
     @Test(arguments: [true, false])
@@ -20,15 +20,15 @@ struct GameKeyboardSettingsTests {
         let defaults = try #require(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
 
-        GameKeyboardSettings(commandShortcuts: enabled).save(to: defaults)
+        GameMacDriverSettings(commandShortcuts: enabled).save(to: defaults)
         let reopened = try #require(UserDefaults(suiteName: suite))
-        #expect(GameKeyboardSettings.load(from: reopened).commandShortcuts == enabled)
-        #expect(reopened.object(forKey: GameKeyboardSettings.preferenceKey) as? Bool == enabled)
+        #expect(GameMacDriverSettings.load(from: reopened).commandShortcuts == enabled)
+        #expect(reopened.object(forKey: GameMacDriverSettings.shortcutsKey) as? Bool == enabled)
     }
 
     @Test(arguments: [true, false])
     func onlyChangesTheGameEditMenu(enabled: Bool) {
-        let settings = GameKeyboardSettings(commandShortcuts: enabled)
+        let settings = GameMacDriverSettings(commandShortcuts: enabled)
         #expect(settings.registryArguments == [
             "reg", "add", #"HKCU\Software\Wine\AppDefaults\Ragexe.exe\Mac Driver"#,
             "/v", "EditMenu", "/t", "REG_SZ", "/d", enabled ? "disabled" : "key", "/f"
@@ -37,7 +37,7 @@ struct GameKeyboardSettingsTests {
 
     @Test(arguments: [true, false])
     func appliesUsingTheEffectiveGameEnvironment(enabled: Bool) async throws {
-        let settings = GameKeyboardSettings(commandShortcuts: enabled)
+        let settings = GameMacDriverSettings(commandShortcuts: enabled)
         let wine = URL(filePath: "/test/ROSilicon.app/Contents/Resources/Wine/bin/wine")
         let environment = [
             "WINEPREFIX": "/test/An overridden prefix with spaces",
@@ -49,7 +49,8 @@ struct GameKeyboardSettingsTests {
             "WINEDEBUG": "+seh"
         ]
         let calls = Calls()
-        try await settings.apply(wine: wine, environment: environment, reporter: .silent) {
+        try await settings.apply(wine: wine, environment: environment, reporter: .silent,
+                                 supportsNativeFullscreen: false) {
             executable, arguments, actualEnvironment in
             #expect(executable == wine)
             #expect(arguments == settings.registryArguments)
@@ -64,24 +65,87 @@ struct GameKeyboardSettingsTests {
 
     @Test func repeatedApplicationsAndSwitchingOffAreIdempotent() async throws {
         let values = Values()
-        let run: GameKeyboardSettings.Run = { _, arguments, _ in
+        let run: GameMacDriverSettings.Run = { _, arguments, _ in
             let index = try #require(arguments.firstIndex(of: "/d"))
             await values.record(arguments[index + 1])
         }
         for enabled in [true, true, false, false, true] {
-            try await GameKeyboardSettings(commandShortcuts: enabled).apply(
+            try await GameMacDriverSettings(commandShortcuts: enabled).apply(
                 wine: URL(filePath: "/test/wine"),
                 environment: ["WINEPREFIX": "/test/prefix"],
-                reporter: .silent, run: run)
+                reporter: .silent, supportsNativeFullscreen: false, run: run)
         }
         #expect(await values.items == ["disabled", "disabled", "key", "key", "disabled"])
+    }
+
+    @Test func fullscreenDefaultsOnAndRespectsSavedChoices() async throws {
+        let suite = "ROSiliconTests.fullscreen.\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        #expect(GameMacDriverSettings().nativeFullscreen)
+        defaults.set(false, forKey: GameMacDriverSettings.shortcutsKey)
+
+        for choice in [nil, false, true] as [Bool?] {
+            if let choice {
+                var settings = GameMacDriverSettings.load(from: defaults)
+                settings.nativeFullscreen = choice
+                settings.save(to: defaults)
+            }
+            let saved = GameMacDriverSettings.load(from: defaults)
+            #expect(defaults.object(forKey: GameMacDriverSettings.fullscreenKey) as? Bool == choice)
+            #expect(saved.nativeFullscreen == (choice ?? true))
+            #expect(!saved.commandShortcuts)
+            let calls = Values()
+            try await saved.apply(wine: URL(filePath: "/test/wine"),
+                                  environment: ["WINEPREFIX": "/a different prefix", "WINEDEBUG": "+seh"],
+                                  reporter: .silent, supportsNativeFullscreen: true) { _, args, env in
+                #expect(env == ["WINEPREFIX": "/a different prefix", "WINEDEBUG": "-all"])
+                if args != saved.registryArguments {
+                    #expect(args == [
+                        "reg", "add", #"HKCU\Software\Wine\AppDefaults\Ragexe.exe\Mac Driver"#,
+                        "/v", "ForceNativeFullscreen", "/t", "REG_SZ", "/d",
+                        choice == false ? "N" : "Y", "/f"
+                    ])
+                }
+                await calls.record(args[4])
+            }
+            #expect(await calls.items == ["EditMenu", "ForceNativeFullscreen"])
+        }
+    }
+
+    @Test(arguments: [true, false])
+    func olderRuntimeKeepsKeyboardSettingOnly(enabled: Bool) async throws {
+        let settings = GameMacDriverSettings(nativeFullscreen: enabled)
+        let calls = Calls()
+        try await settings.apply(wine: URL(filePath: "/test/wine"), environment: [:],
+                                 reporter: .silent, supportsNativeFullscreen: false) { _, args, _ in
+            #expect(args == settings.registryArguments)
+            await calls.record()
+        }
+        #expect(await calls.count == 1)
+    }
+
+    @Test func fullscreenFailureDoesNotClaimSuccess() async throws {
+        let logs = Calls()
+        let reporter = Reporter(log: { _ in await logs.record() }, step: { _ in }, progress: { _ in })
+        await #expect(throws: ProcessFailure.self) {
+            try await GameMacDriverSettings().apply(
+                wine: URL(filePath: "/test/wine"), environment: [:],
+                reporter: reporter, supportsNativeFullscreen: true
+            ) { _, args, _ in
+                if args.contains("ForceNativeFullscreen") {
+                    throw ProcessFailure(command: "wine", status: 5, output: "Access denied")
+                }
+            }
+        }
+        #expect(await logs.count == 1) // Only EditMenu succeeded.
     }
 
     @Test func registryFailureIsPropagatedWithoutSuccessLog() async {
         let logs = Calls()
         let reporter = Reporter(log: { _ in await logs.record() }, step: { _ in }, progress: { _ in })
         do {
-            try await GameKeyboardSettings().apply(
+            try await GameMacDriverSettings().apply(
                 wine: URL(filePath: "/test/wine"), environment: [:], reporter: reporter
             ) { _, _, _ in
                 throw ProcessFailure(command: "wine", status: 5, output: "Access denied")
@@ -100,7 +164,7 @@ struct GameKeyboardSettingsTests {
         let calls = Calls()
         let task = Task {
             withUnsafeCurrentTask { $0?.cancel() }
-            try await GameKeyboardSettings().apply(
+            try await GameMacDriverSettings().apply(
                 wine: URL(filePath: "/test/wine"), environment: [:], reporter: .silent
             ) { _, _, _ in await calls.record() }
         }
@@ -119,7 +183,7 @@ struct GameKeyboardSettingsTests {
         let logs = Calls()
         let reporter = Reporter(log: { _ in await logs.record() }, step: { _ in }, progress: { _ in })
         let task = Task {
-            try await GameKeyboardSettings().apply(
+            try await GameMacDriverSettings().apply(
                 wine: URL(filePath: "/test/wine"), environment: [:], reporter: reporter
             ) { _, _, _ in
                 withUnsafeCurrentTask { $0?.cancel() }

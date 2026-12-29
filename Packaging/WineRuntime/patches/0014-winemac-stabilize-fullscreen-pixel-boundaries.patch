@@ -1,0 +1,75 @@
+diff --git a/dlls/winemac.drv/cocoa_app.m b/dlls/winemac.drv/cocoa_app.m
+index a6f8a17..6937c81 100644
+--- a/dlls/winemac.drv/cocoa_app.m
++++ b/dlls/winemac.drv/cocoa_app.m
+@@ -1316,7 +1316,7 @@ - (BOOL) setCursorPosition:(CGPoint)pos
+             WineEventQueue* queue;
+
+             if (force_native_fullscreen)
+-                pos = CGPointApplyAffineTransform(pos, CGAffineTransformInvert(self.cursorTransform));
++                pos = fullscreen_logical_point(pos, self.cursorTransform);
+
+             // Discard all pending mouse move events.
+             [eventQueuesLock lock];
+@@ -1575,7 +1575,7 @@ - (void) handleMouseMove:(NSEvent*)anEvent
+                 if (self.clippingCursor)
+                     [clipCursorHandler clipCursorLocation:&point];
+                 if (force_native_fullscreen)
+-                    point = CGPointApplyAffineTransform(point, CGAffineTransformInvert(targetWindow.fullscreenTransform));
++                    point = fullscreen_logical_point(point, targetWindow.fullscreenTransform);
+                 point = cgpoint_win_from_mac(point);
+
+                 event = macdrv_create_event(MOUSE_MOVED_ABSOLUTE, targetWindow);
+@@ -1732,7 +1732,7 @@ - (void) handleMouseButton:(NSEvent*)theEvent
+                 macdrv_event* event;
+
+                 if (force_native_fullscreen)
+-                    pt = CGPointApplyAffineTransform(pt, CGAffineTransformInvert(window.fullscreenTransform));
++                    pt = fullscreen_logical_point(pt, window.fullscreenTransform);
+                 pt = cgpoint_win_from_mac(pt);
+
+                 event = macdrv_create_event(MOUSE_BUTTON, window);
+@@ -1826,7 +1826,7 @@ - (void) handleScrollWheel:(NSEvent*)theEvent
+
+                 if (force_native_fullscreen)
+                 {
+-                    pt = CGPointApplyAffineTransform(pt, CGAffineTransformInvert(window.fullscreenTransform));
++                    pt = fullscreen_logical_point(pt, window.fullscreenTransform);
+                     if (!mouseCaptureWindow && !NSIsEmptyRect(window.fixedContentRect) &&
+                         !CGRectContainsPoint(window.fixedContentRect, pt)) return;
+                 }
+@@ -2693,7 +2693,7 @@ int macdrv_get_cursor_position(CGPoint *pos)
+         WineApplicationController* controller = [WineApplicationController sharedController];
+         location = [controller flippedMouseLocation:location];
+         if (force_native_fullscreen)
+-            location = CGPointApplyAffineTransform(location, CGAffineTransformInvert(controller.cursorTransform));
++            location = fullscreen_logical_point(location, controller.cursorTransform);
+         *pos = cgpoint_win_from_mac(NSPointToCGPoint(location));
+     });
+
+diff --git a/dlls/winemac.drv/cocoa_fullscreen.h b/dlls/winemac.drv/cocoa_fullscreen.h
+index 4a296e9..c2d6aa5 100644
+--- a/dlls/winemac.drv/cocoa_fullscreen.h
++++ b/dlls/winemac.drv/cocoa_fullscreen.h
+@@ -20,6 +20,21 @@ static inline CGAffineTransform fullscreen_transform(CGRect content, CGRect scre
+                                  CGRectGetMidY(screen) - scale * CGRectGetMidY(content));
+ }
+
++/* Wine floors positions after converting points to Windows pixels. At
++ * fractional scales the inverse can put an exact pixel just below its
++ * boundary. Snap only floating-point noise on the 1x and 2x pixel grids. */
++static inline CGPoint fullscreen_logical_point(CGPoint point, CGAffineTransform transform)
++{
++    CGPoint nearest;
++
++    if (CGAffineTransformIsIdentity(transform)) return point;
++    point = CGPointApplyAffineTransform(point, CGAffineTransformInvert(transform));
++    nearest = CGPointMake(round(point.x * 2) / 2, round(point.y * 2) / 2);
++    if (fabs(point.x - nearest.x) < 1e-8) point.x = nearest.x;
++    if (fabs(point.y - nearest.y) < 1e-8) point.y = nearest.y;
++    return point;
++}
++
+ /* The content view is flipped. Extra room around the image is outside
+  * the client, with the same origin and scale as the inverse mouse map. */
+ static inline CGRect fullscreen_bounds(CGRect content, CGRect screen, CGAffineTransform transform)

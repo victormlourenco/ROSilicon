@@ -26,7 +26,7 @@ done
 
 [[ -n "$runtime" ]] || usage
 
-for command in file jq otool shasum strings; do
+for command in file jq nm otool shasum strings; do
   command -v "$command" >/dev/null 2>&1 || {
     echo "Required validation command not found: $command" >&2
     exit 1
@@ -167,6 +167,85 @@ while IFS= read -r binary; do
     reading && $1 == "name" { print $2; reading = 0 }
   ')
 done < "$mach_o_list"
+
+# A weak import still crashes on macOS < 27 when Wine calls it unconditionally.
+ntdll_imports="$(nm -uj "$runtime/lib/wine/x86_64-unix/ntdll.so")"
+if grep -Fxq '_pipe2' <<< "$ntdll_imports"; then
+  echo "Wine ntdll imports pipe2, which requires macOS 27. Rebuild with ac_cv_func_pipe2=no." >&2
+  exit 1
+fi
+
+# Clang can inline the registry lookup and split its key into wide constants.
+# Check the driver's flag and Cocoa selector alongside the launcher's feature.
+mac_driver="$runtime/lib/wine/x86_64-unix/winemac.so"
+jq -e '.features | type == "array" and index("ForceNativeFullscreen") != null' "$embedded_manifest" >/dev/null || {
+  echo "The runtime lock does not advertise ForceNativeFullscreen." >&2
+  exit 1
+}
+if ! nm -jU "$mac_driver" | grep -Fx '_force_native_fullscreen' >/dev/null ||
+   ! strings -a "$mac_driver" | grep -Fx 'updateFixedFullscreen' >/dev/null; then
+  echo "The Wine Mac driver lacks ForceNativeFullscreen: $mac_driver" >&2
+  exit 1
+fi
+
+if ! jq -e '.features | index("DedicatedFullscreenRestore") != null' "$embedded_manifest" >/dev/null ||
+   ! strings -a "$mac_driver" | grep -Fx 'restoreDedicatedFullscreen' >/dev/null ||
+   ! strings -a "$mac_driver" | grep -Fx 'isDedicatedFullscreenWindow:' >/dev/null ||
+   ! strings -a "$mac_driver" | grep -Fx 'deferMinimizeForWindow:' >/dev/null; then
+  echo "The Wine Mac driver lacks dedicated fullscreen restore support." >&2
+  exit 1
+fi
+
+if ! jq -e '.features | index("KeepFullscreenVisible") != null' "$embedded_manifest" >/dev/null ||
+   ! strings -a "$mac_driver" | grep -Fx 'keepFullscreenWindow:foreground:' >/dev/null; then
+  echo "The Wine runtime lacks the dedicated fullscreen minimize check." >&2
+  exit 1
+fi
+
+# Both the child process dispatcher and the loader must understand the
+# named app layout. build.sh adds the actual bundles to its signed copy.
+unix_dir="$runtime/lib/wine/x86_64-unix"
+if ! jq -e '.features | index("RagnarokDockBundles") != null' "$embedded_manifest" >/dev/null ||
+   ! strings -a "$unix_dir/ntdll.so" | grep -Fx '%s/%s.app/Contents/MacOS/%s' >/dev/null ||
+   ! strings -a "$unix_dir/wine" | grep -Fx '../../../ntdll.so' >/dev/null; then
+  echo "The runtime lacks the Ragnarok app bundle loaders." >&2
+  exit 1
+fi
+# The dispatcher looks up the executable by name. A stale runtime would
+# silently fall back to plain Wine even if the new apps were signed correctly.
+check_client() {
+  local name="$1" role="$2" app="$unix_dir/$1.app" key
+  if ! strings -a "$unix_dir/ntdll.so" | grep -Fx "$name" >/dev/null; then
+    echo "Wine does not recognize the $name bundle. Rebuild the runtime." >&2
+    exit 1
+  fi
+  [[ -f "$runtime/../../Info.plist" ]] || return 0
+  local plist="$app/Contents/Info.plist"
+  [[ -s "$app/Contents/Resources/AppIcon.icns" &&
+     "$(plutil -extract CFBundleIdentifier raw "$plist")" == "com.rosilicon.wine.$role" ]] || {
+    echo "Missing icon or incorrect bundle identifier in $app" >&2
+    exit 1
+  }
+  for key in CFBundleName CFBundleDisplayName CFBundleExecutable; do
+    [[ "$(plutil -extract "$key" raw "$plist")" == "$name" ]] || {
+      echo "Incorrect $key in $app" >&2
+      exit 1
+    }
+  done
+  codesign --verify --strict "$app"
+  arch -x86_64 "$app/Contents/MacOS/$name" --version >/dev/null
+}
+check_client "Patch Client" updater
+check_client "Ragnarok Setup" setup
+check_client "Ragnarok" game
+
+for arch_dir in i386-windows x86_64-windows; do
+  driver="$runtime/lib/wine/$arch_dir/winemac.drv"
+  if ! strings -a "$driver" | grep -Fx 'PrivateExtractIconsW' >/dev/null; then
+    echo "Missing Ragnarok icon lookup in $driver" >&2
+    exit 1
+  fi
+done
 
 secur32="$runtime/lib/wine/x86_64-unix/secur32.so"
 [[ -f "$secur32" ]] || {

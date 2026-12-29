@@ -52,6 +52,9 @@ typedef NTSTATUS_T (*unixlib_entry_t)(void *args);
 
 static int log_level = 1; /* 0 quiet, 1 warnings, 2 info, 3 debug */
 static int stats_enabled;
+/* Keep fullscreen frame pacing consistent. ROMETAL_COMPOSITED=0 lets
+ * macOS choose between direct and composited presentation again. */
+static int composited;
 static int sync_mode; /* ROMETAL_SYNC=1: execute streams on the client's thread, as before */
 /* ROMETAL_FRAME_CAP=N: at most N frames a second. The client draws a frame on
  * every pass of its main loop, while its world only moves on a ~62.5 Hz tick,
@@ -2417,7 +2420,8 @@ static NTSTATUS_T call_attach_window(void *args)
     layer.pixelFormat = MTLPixelFormatBGRA8Unorm;
     layer.framebufferOnly = YES;
     layer.maximumDrawableCount = 3;
-    layer.opaque = YES;
+    layer.opaque = !composited;
+    if (composited) layer.backgroundColor = NULL;
     swapchain_slot *s = &swapchains[p->swapchain_id];
     s->layer = [layer retain];
     s->metal_view = view;
@@ -2664,7 +2668,10 @@ static void cmd_present(const romtl_cmd_present *c)
             int sharp = !xbr && !whole && (!sharp_disabled || shrinking);
             MTLRenderPassDescriptor *rp = [MTLRenderPassDescriptor renderPassDescriptor];
             rp.colorAttachments[0].texture = drawable.texture;
-            rp.colorAttachments[0].loadAction = MTLLoadActionDontCare;
+            // The compositor reads alpha. Keep it at 1 even if the game's
+            // backbuffer has unused alpha bits. Mask alpha only on this final pass.
+            rp.colorAttachments[0].loadAction = composited ? MTLLoadActionClear : MTLLoadActionDontCare;
+            if (composited) rp.colorAttachments[0].clearColor = MTLClearColorMake(0, 0, 0, 1);
             rp.colorAttachments[0].storeAction = MTLStoreActionStore;
             id<MTLRenderCommandEncoder> e = [cmdbuf renderCommandEncoderWithDescriptor:rp];
             pso_key key;
@@ -2672,7 +2679,7 @@ static void cmd_present(const romtl_cmd_present *c)
             key.kind = xbr ? (upscaler == UPSCALE_XBR ? 4 : 6) : sharp ? 3 : 2;
             key.color_format = MTLPixelFormatBGRA8Unorm;
             key.depth_format = MTLPixelFormatInvalid;
-            key.write_mask = 0xf;
+            key.write_mask = composited ? 0x7 : 0xf;
             id<MTLRenderPipelineState> pso = get_pso(&key);
             if (pso) {
                 [e setRenderPipelineState:pso];
@@ -2892,6 +2899,8 @@ static NTSTATUS_T call_init(void *args)
         if (lvl) log_level = atoi(lvl);
         const char *st = getenv("ROMETAL_STATS");
         stats_enabled = st && *st && *st != '0';
+        const char *comp = getenv("ROMETAL_COMPOSITED");
+        composited = !comp || strcmp(comp, "0") != 0;
         const char *nr = getenv("ROMETAL_NO_RENAME");
         rename_disabled = nr && *nr && *nr != '0';
         const char *sh = getenv("ROMETAL_SHARP");

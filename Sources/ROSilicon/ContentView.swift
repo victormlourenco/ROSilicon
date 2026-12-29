@@ -195,7 +195,7 @@ struct ContentView: View {
                 Button(Strings.menuShowInstallFolder) { model.revealInstallFolder() }
             }
             Divider()
-            Toggle(Strings.menuCommandShortcuts, isOn: $model.commandShortcuts)
+            Toggle(Strings.menuCommandShortcuts, isOn: $model.macDriver.commandShortcuts)
                 .disabled(model.phase.isBusy)
                 .help(Strings.commandShortcutsHelp)
             Toggle(Strings.menuFunctionKeys, isOn: $model.functionKeys)
@@ -208,6 +208,11 @@ struct ContentView: View {
             if modifiers.optionHeld {
                 Button(Strings.menuClientURL) { editor = .clientURL }
                 Divider()
+                if Paths.supportsNativeFullscreen {
+                    Toggle(Strings.menuNativeFullscreen, isOn: $model.macDriver.nativeFullscreen)
+                        .disabled(model.phase.isBusy)
+                        .help(Strings.nativeFullscreenHelp)
+                }
                 Toggle(Strings.menuMetalHUD, isOn: $model.metalHUD)
                 // Shown only in an app that was actually built with ROMetal,
                 // and never over RO_D3D9_BACKEND: an empty choice is worse

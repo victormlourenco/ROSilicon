@@ -72,6 +72,8 @@ enum Strings {
     static var menuX87Disabled: String { t("menu.x87_backend.disabled") }
     static var menuCommandShortcuts: String { t("menu.command_shortcuts") }
     static var commandShortcutsHelp: String { t("help.command_shortcuts") }
+    static var menuNativeFullscreen: String { t("menu.native_fullscreen") }
+    static var nativeFullscreenHelp: String { t("help.native_fullscreen") }
     static var menuFunctionKeys: String { t("menu.function_keys") }
     static var functionKeysHelp: String { t("help.function_keys") }
     static var menuDiscordPresence: String { t("menu.discord_presence") }
@@ -236,6 +238,8 @@ enum Strings {
     }
     static var logCommandShortcutsOn: String { t("log.command_shortcuts_on") }
     static var logCommandShortcutsOff: String { t("log.command_shortcuts_off") }
+    static var logNativeFullscreenOn: String { t("log.native_fullscreen_on") }
+    static var logNativeFullscreenOff: String { t("log.native_fullscreen_off") }
     static var logFunctionKeysStandard: String { t("log.function_keys_standard") }
     static var logFunctionKeysRestored: String { t("log.function_keys_restored") }
     static var logFunctionKeysNotRestored: String { t("log.function_keys_not_restored") }
